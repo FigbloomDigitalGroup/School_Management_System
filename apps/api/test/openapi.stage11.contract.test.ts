@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(85); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run) + uniform orders (migration 191: list, set a learner's, bill now, cancel) + fee discounts (migration 198: give one, the report) + take a fee off invoices (migration 205: preview, run) + edit a fee on an invoice (migration 209) + put a fee back (migration 210)
+    expect(financeOps().length).toBe(96); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run) + uniform orders (migration 191: list, set a learner's, bill now, cancel) + fee discounts (migration 198: give one, the report) + take a fee off invoices (migration 205: preview, run) + edit a fee on an invoice (migration 209) + put a fee back (migration 210) + expenses and other income (migration 213: categories list/add/change, expenses list/record/correct/cancel, other income list/record/correct/cancel)
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -310,6 +310,20 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
       items: [{ learner_id: learner, amount_minor: 150_000 }],
     });
     expect(arrearsImported.imported).toBe(1);
+
+    // expenses and other income (migration 213): a category, then an entry of each kind recorded, corrected, listed and cancelled; no fee, invoice or payment is involved
+    const spending = (await call("POST", `${F}/expense-categories`, v, { name: "Contract category" })).expense_category.id as string;
+    await call("PATCH", `${F}/expense-categories/{categoryId}`, { ...v, categoryId: spending }, { sort_order: 15 });
+    expect((await call("GET", `${F}/expense-categories`, v, undefined, "?archived=false")).expense_categories.map((c: Json) => c.name)).toContain("Contract category");
+    const expense = (await call("POST", `${F}/expenses`, v, { spent_on: "2026-01-05", category_id: spending, amount_minor: 250_050, payee: "Contract supplier", method: "cash", reference: "CT-1", note: "Two bags" })).expense.id as string;
+    await call("PATCH", `${F}/expenses/{expenseId}`, { ...v, expenseId: expense }, { amount_minor: 260_000 });
+    const spent = await call("GET", `${F}/expenses`, v, undefined, `?from=2026-01-01&to=2026-01-31&category_id=${spending}&method=cash&q=supplier&voided=false`);
+    expect(spent.totals).toEqual({ count: 1, amount_minor: 260_000, voided_count: 0 });
+    await call("POST", `${F}/expenses/{expenseId}/void`, { ...v, expenseId: expense }, { reason: "Recorded twice" });
+    const grant = (await call("POST", `${F}/other-income`, v, { received_on: "2026-01-06", source: "Contract foundation", amount_minor: 5_000_000, method: "bank" })).other_income_entry.id as string;
+    await call("PATCH", `${F}/other-income/{incomeId}`, { ...v, incomeId: grant }, { reference: "CT-2" });
+    expect((await call("GET", `${F}/other-income`, v, undefined, "?from=2026-01-01&to=2026-01-31")).totals).toEqual({ count: 1, amount_minor: 5_000_000, voided_count: 0 });
+    await call("POST", `${F}/other-income/{incomeId}/void`, { ...v, incomeId: grant }, { reason: "Recorded twice" });
 
     await call("GET", `${F}/ai-helper/settings`, v);
     await call("PUT", `${F}/ai-helper/settings`, v, { access_mode: "opt_in", price_minor: 100_000, cancel_days: 7 });

@@ -49,6 +49,10 @@ export const BODY_FIXTURES: Record<string, unknown> = {
   "PUT /v1/tenants/{tenantId}/finance/fees/{feeId}/choices": { add: ["00000000-0000-4000-8000-000000000001"] },
   "PATCH /v1/tenants/{tenantId}/finance/transport/fare-bands/{bandId}": { name: "Fixture band" },
   "PATCH /v1/tenants/{tenantId}/finance/uniform/items/{itemId}": { name: "Fixture item" },
+  // Expenses and other income (migration 213): the three corrections need at least one field
+  "PATCH /v1/tenants/{tenantId}/finance/expense-categories/{categoryId}": { name: "Fixture category" },
+  "PATCH /v1/tenants/{tenantId}/finance/expenses/{expenseId}": { payee: "Fixture supplier" },
+  "PATCH /v1/tenants/{tenantId}/finance/other-income/{incomeId}": { source: "Fixture source" },
   // migration 195: fee_ids needs at least one id, which the generic sample may not produce
   "POST /v1/tenants/{tenantId}/finance/missed-fees-runs": { term_id: "00000000-0000-4000-8000-000000000001", fee_ids: ["00000000-0000-4000-8000-000000000002"] },
   // the phone number is pattern-constrained, so the generic "x" sample would answer 400 before the gate

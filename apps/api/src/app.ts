@@ -27,6 +27,7 @@ import { registerAcademicsCbeRoutes } from "./http/routes/academicsCbe.js";
 import { registerCurriculumCatalogueRoutes } from "./http/routes/curriculumCatalogue.js";
 import { registerAcademicsHigherRoutes } from "./http/routes/academicsHigher.js";
 import { registerAttendanceRoutes } from "./http/routes/attendance.js";
+import { registerExpensesRoutes } from "./http/routes/expenses.js";
 import { registerUniformRoutes } from "./http/routes/uniform.js";
 import { registerFinanceRoutes } from "./http/routes/finance.js";
 import { registerFeeStructureRoutes } from "./http/routes/feeStructure.js";
@@ -259,6 +260,7 @@ export async function buildApp(config: AppConfig, pool: AppPool, deps: AppDepend
   await registerAcademicsHigherRoutes(app, pool);
   await registerAttendanceRoutes(app, pool);
   await registerUniformRoutes(app, pool);
+  await registerExpensesRoutes(app, pool);
   await registerFinanceRoutes(app, pool);
   await registerFeeStructureRoutes(app, pool);
   await registerTransportReportRoutes(app, pool);

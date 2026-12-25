@@ -32108,6 +32108,709 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/finance/expense-categories:
+    get:
+      tags:
+        - finance
+      summary: List the expense categories
+      description: "What the school files its spending under, in its own order (`sort_order`, then name). Every school
+        starts with the same ready-made list and may rename it, add to it and archive from it. `archived=false` lists
+        only the categories that take new expenses, `archived=true` only the archived ones; omitted: all of them. Not
+        paged (a school has at most 200, counting archived ones). Permissions: `resource.expense.read` to read,
+        `resource.expense.write` to record, correct and cancel entries and to manage the categories (school
+        administrators and holders of the Fees admin area)."
+      operationId: financeListExpenseCategories
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: archived
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - expense_categories
+                properties:
+                  expense_categories:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FinanceExpenseCategory"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - finance
+      summary: Add an expense category
+      description: "A name of 1-60 characters. One category per name, ignoring case and repeated spaces: 409 when the name
+        is taken, by an archived category too (restore that one instead), or when the school already has 200.
+        Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and
+        to manage the categories (school administrators and holders of the Fees admin area)."
+      operationId: financeCreateExpenseCategory
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceCreateExpenseCategoryRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - expense_category
+                properties:
+                  expense_category:
+                    $ref: "#/components/schemas/FinanceExpenseCategory"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/expense-categories/{categoryId}:
+    patch:
+      tags:
+        - finance
+      summary: Rename, reorder, archive or restore an expense category
+      description: "Any field. A new name shows on the expenses already under the category too. `archived: true` takes the
+        category off the list for new expenses, `archived: false` puts it back; the expenses already under it keep it,
+        and it is never deleted. 409: the name is taken. Permissions: `resource.expense.read` to read,
+        `resource.expense.write` to record, correct and cancel entries and to manage the categories (school
+        administrators and holders of the Fees admin area)."
+      operationId: financePatchExpenseCategory
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: categoryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinancePatchExpenseCategoryRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - expense_category
+                properties:
+                  expense_category:
+                    $ref: "#/components/schemas/FinanceExpenseCategory"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/expenses:
+    get:
+      tags:
+        - finance
+      summary: List expenses
+      description: "What the school has paid out. Newest day first, then the latest recorded. `totals` is what everything
+        the filters match comes to, not only this page: `count` and `amount_minor` cover live entries, cancelled ones
+        are only counted, in `voided_count`. Each entry says who recorded it, who last corrected it and who cancelled
+        it. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is
+        refused). Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel
+        entries and to manage the categories (school administrators and holders of the Fees admin area)."
+      operationId: financeListExpenses
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: false
+          description: First day (YYYY-MM-DD), inclusive.
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: Last day (YYYY-MM-DD), inclusive.
+          schema:
+            type: string
+            format: date
+        - name: method
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - mpesa
+              - bank
+              - cash
+              - cheque
+        - name: q
+          in: query
+          required: false
+          description: "Text to look for in who was paid, the reference and the note, ignoring case. Literal text: no wildcards."
+          schema:
+            type: string
+            maxLength: 120
+        - name: voided
+          in: query
+          required: false
+          description: "`true`: only cancelled entries. `false`: only live ones. Omitted: both."
+          schema:
+            type: boolean
+        - name: category_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageSortUnsupported"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - expenses
+                  - totals
+                  - page
+                properties:
+                  expenses:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FinanceExpense"
+                  totals:
+                    $ref: "#/components/schemas/FinanceEntryTotals"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - finance
+      summary: Record an expense
+      description: "Money the school has paid out, on the day it was paid: that day may not be in the future (by the
+        school's own calendar) nor before 2000-01-01. The reference and the note may be left out. 404: the category does
+        not exist. 409: it is archived. An `Idempotency-Key` makes a repeated request answer the same expense instead of
+        recording it twice. Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct
+        and cancel entries and to manage the categories (school administrators and holders of the Fees admin area)."
+      operationId: financeRecordExpense
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceRecordExpenseRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - expense
+                properties:
+                  expense:
+                    $ref: "#/components/schemas/FinanceExpense"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/finance/expenses/{expenseId}:
+    patch:
+      tags:
+        - finance
+      summary: Correct an expense
+      description: "Any field; the fields left out stay as they are, and `null` empties the reference or the note. The
+        answer names who corrected it and when (`edited_by_name`, `edited_at`); a request that changes nothing corrects
+        nothing. An expense under an archived category may be corrected, but not moved into one (409). 409 too: the
+        expense was cancelled. Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct
+        and cancel entries and to manage the categories (school administrators and holders of the Fees admin area)."
+      operationId: financePatchExpense
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: expenseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinancePatchExpenseRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - expense
+                properties:
+                  expense:
+                    $ref: "#/components/schemas/FinanceExpense"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/expenses/{expenseId}/void:
+    post:
+      tags:
+        - finance
+      summary: Cancel an expense
+      description: "For an expense recorded by mistake, with a reason of 3-300 characters. Final: it leaves every total and
+        stays in the list with its reason and who cancelled it. 409: it is already cancelled. Permissions:
+        `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage
+        the categories (school administrators and holders of the Fees admin area)."
+      operationId: financeVoidExpense
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: expenseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceReasonRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - expense
+                properties:
+                  expense:
+                    $ref: "#/components/schemas/FinanceExpense"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/other-income:
+    get:
+      tags:
+        - finance
+      summary: List other income
+      description: "What the school received that is not a fee payment: a grant, a donation, hall hire. Newest day first,
+        then the latest recorded. `totals` is what everything the filters match comes to, not only this page: `count`
+        and `amount_minor` cover live entries, cancelled ones are only counted, in `voided_count`. Each entry says who
+        recorded it, who last corrected it and who cancelled it. Paged (FIG-1621): `limit` 1-200 (default 50), opaque
+        `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Permissions: `resource.expense.read` to read,
+        `resource.expense.write` to record, correct and cancel entries and to manage the categories (school
+        administrators and holders of the Fees admin area)."
+      operationId: financeListOtherIncome
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: false
+          description: First day (YYYY-MM-DD), inclusive.
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: Last day (YYYY-MM-DD), inclusive.
+          schema:
+            type: string
+            format: date
+        - name: method
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - mpesa
+              - bank
+              - cash
+              - cheque
+        - name: q
+          in: query
+          required: false
+          description: "Text to look for in where the money came from, the reference and the note, ignoring case. Literal text:
+            no wildcards."
+          schema:
+            type: string
+            maxLength: 120
+        - name: voided
+          in: query
+          required: false
+          description: "`true`: only cancelled entries. `false`: only live ones. Omitted: both."
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageSortUnsupported"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - other_income
+                  - totals
+                  - page
+                properties:
+                  other_income:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FinanceOtherIncome"
+                  totals:
+                    $ref: "#/components/schemas/FinanceEntryTotals"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - finance
+      summary: Record other income
+      description: "Money received that is not a fee payment (a fee payment is recorded on the learner's invoice), on the
+        day it was received: that day may not be in the future (by the school's own calendar) nor before 2000-01-01. The
+        reference and the note may be left out. An `Idempotency-Key` makes a repeated request answer the same entry
+        instead of recording it twice. Permissions: `resource.expense.read` to read, `resource.expense.write` to record,
+        correct and cancel entries and to manage the categories (school administrators and holders of the Fees admin
+        area)."
+      operationId: financeRecordOtherIncome
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceRecordOtherIncomeRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - other_income_entry
+                properties:
+                  other_income_entry:
+                    $ref: "#/components/schemas/FinanceOtherIncome"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/IdempotencyKeyReused"
+  /v1/tenants/{tenantId}/finance/other-income/{incomeId}:
+    patch:
+      tags:
+        - finance
+      summary: Correct an other-income entry
+      description: "Any field; the fields left out stay as they are, and `null` empties the reference or the note. The
+        answer names who corrected it and when (`edited_by_name`, `edited_at`); a request that changes nothing corrects
+        nothing. 409: the entry was cancelled. Permissions: `resource.expense.read` to read, `resource.expense.write` to
+        record, correct and cancel entries and to manage the categories (school administrators and holders of the Fees
+        admin area)."
+      operationId: financePatchOtherIncome
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: incomeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinancePatchOtherIncomeRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - other_income_entry
+                properties:
+                  other_income_entry:
+                    $ref: "#/components/schemas/FinanceOtherIncome"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/other-income/{incomeId}/void:
+    post:
+      tags:
+        - finance
+      summary: Cancel an other-income entry
+      description: "For an entry recorded by mistake, with a reason of 3-300 characters. Final: it leaves every total and
+        stays in the list with its reason and who cancelled it. 409: it is already cancelled. Permissions:
+        `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage
+        the categories (school administrators and holders of the Fees admin area)."
+      operationId: financeVoidOtherIncome
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: incomeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceReasonRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - other_income_entry
+                properties:
+                  other_income_entry:
+                    $ref: "#/components/schemas/FinanceOtherIncome"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /v1/tenants/{tenantId}/learners/nemis-export:
     get:
       tags:
@@ -51793,6 +52496,389 @@ components:
             additionalProperties: false
       required:
         - lines
+      additionalProperties: false
+    FinanceExpenseCategory:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - sort_order
+        - archived_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        sort_order:
+          type: integer
+          description: Lower comes first; equal ones go by name. The ready-made list is 10, 20 and so on with `Other` at 1000,
+            and a category the school adds is 500.
+        archived_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: "Set while the category is archived: it takes no new expense, and the expenses already under it keep it."
+    FinanceEntryTotals:
+      type: object
+      additionalProperties: false
+      required:
+        - count
+        - amount_minor
+        - voided_count
+      properties:
+        count:
+          type: integer
+          description: Live entries the filters match.
+        amount_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float. What those live entries come to.
+        voided_count:
+          type: integer
+          description: Cancelled entries the filters match. They are not in `count` or `amount_minor`.
+      description: What a whole filtered list comes to, not only the page.
+    FinanceExpense:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - spent_on
+        - category_id
+        - category_name
+        - payee
+        - amount_minor
+        - method
+        - reference
+        - note
+        - created_at
+        - recorded_by_name
+        - edited_at
+        - edited_by_name
+        - voided_at
+        - voided_by_name
+        - void_reason
+      properties:
+        id:
+          type: string
+          format: uuid
+        spent_on:
+          type: string
+          format: date
+          description: The day the money was paid.
+        category_id:
+          type: string
+          format: uuid
+        category_name:
+          type: string
+          description: The category's name now.
+        payee:
+          type: string
+          description: Who was paid.
+        amount_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float. More than 0; cents are allowed.
+        method:
+          type: string
+          enum:
+            - mpesa
+            - bank
+            - cash
+            - cheque
+        reference:
+          type:
+            - string
+            - "null"
+          description: The M-Pesa code, cheque number or bank reference, when one was given.
+        note:
+          type:
+            - string
+            - "null"
+        created_at:
+          type: string
+          format: date-time
+          description: When the entry was recorded, which may be later than the day the money moved.
+        recorded_by_name:
+          type:
+            - string
+            - "null"
+          description: "Who recorded the entry: their name on the staff list, else on their account."
+        edited_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: When the entry was last corrected, or null when it never was.
+        edited_by_name:
+          type:
+            - string
+            - "null"
+        voided_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: When the entry was cancelled, or null. A cancelled entry is in no total.
+        voided_by_name:
+          type:
+            - string
+            - "null"
+        void_reason:
+          type:
+            - string
+            - "null"
+    FinanceOtherIncome:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - received_on
+        - source
+        - amount_minor
+        - method
+        - reference
+        - note
+        - created_at
+        - recorded_by_name
+        - edited_at
+        - edited_by_name
+        - voided_at
+        - voided_by_name
+        - void_reason
+      properties:
+        id:
+          type: string
+          format: uuid
+        received_on:
+          type: string
+          format: date
+          description: The day the money was received.
+        source:
+          type: string
+          description: Where the money came from.
+        amount_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float. More than 0; cents are allowed.
+        method:
+          type: string
+          enum:
+            - mpesa
+            - bank
+            - cash
+            - cheque
+        reference:
+          type:
+            - string
+            - "null"
+          description: The M-Pesa code, cheque number or bank reference, when one was given.
+        note:
+          type:
+            - string
+            - "null"
+        created_at:
+          type: string
+          format: date-time
+          description: When the entry was recorded, which may be later than the day the money moved.
+        recorded_by_name:
+          type:
+            - string
+            - "null"
+          description: "Who recorded the entry: their name on the staff list, else on their account."
+        edited_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: When the entry was last corrected, or null when it never was.
+        edited_by_name:
+          type:
+            - string
+            - "null"
+        voided_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: When the entry was cancelled, or null. A cancelled entry is in no total.
+        voided_by_name:
+          type:
+            - string
+            - "null"
+        void_reason:
+          type:
+            - string
+            - "null"
+    FinanceCreateExpenseCategoryRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+      required:
+        - name
+      additionalProperties: false
+    FinancePatchExpenseCategoryRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        sort_order:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        archived:
+          type: boolean
+      additionalProperties: false
+    FinanceRecordExpenseRequest:
+      type: object
+      properties:
+        spent_on:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        category_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        amount_minor:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 100000000000
+        payee:
+          type: string
+          minLength: 1
+          maxLength: 120
+        method:
+          type: string
+          enum:
+            - mpesa
+            - bank
+            - cash
+            - cheque
+        reference:
+          anyOf:
+            - type: string
+              maxLength: 60
+            - type: "null"
+        note:
+          anyOf:
+            - type: string
+              maxLength: 500
+            - type: "null"
+      required:
+        - spent_on
+        - category_id
+        - amount_minor
+        - payee
+        - method
+      additionalProperties: false
+    FinancePatchExpenseRequest:
+      type: object
+      properties:
+        spent_on:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        category_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        amount_minor:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 100000000000
+        payee:
+          type: string
+          minLength: 1
+          maxLength: 120
+        method:
+          type: string
+          enum:
+            - mpesa
+            - bank
+            - cash
+            - cheque
+        reference:
+          anyOf:
+            - type: string
+              maxLength: 60
+            - type: "null"
+        note:
+          anyOf:
+            - type: string
+              maxLength: 500
+            - type: "null"
+      additionalProperties: false
+    FinanceRecordOtherIncomeRequest:
+      type: object
+      properties:
+        received_on:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        source:
+          type: string
+          minLength: 1
+          maxLength: 120
+        amount_minor:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 100000000000
+        method:
+          type: string
+          enum:
+            - mpesa
+            - bank
+            - cash
+            - cheque
+        reference:
+          anyOf:
+            - type: string
+              maxLength: 60
+            - type: "null"
+        note:
+          anyOf:
+            - type: string
+              maxLength: 500
+            - type: "null"
+      required:
+        - received_on
+        - source
+        - amount_minor
+        - method
+      additionalProperties: false
+    FinancePatchOtherIncomeRequest:
+      type: object
+      properties:
+        received_on:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        source:
+          type: string
+          minLength: 1
+          maxLength: 120
+        amount_minor:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 100000000000
+        method:
+          type: string
+          enum:
+            - mpesa
+            - bank
+            - cash
+            - cheque
+        reference:
+          anyOf:
+            - type: string
+              maxLength: 60
+            - type: "null"
+        note:
+          anyOf:
+            - type: string
+              maxLength: 500
+            - type: "null"
       additionalProperties: false
     NemisLearnerRow:
       type: object

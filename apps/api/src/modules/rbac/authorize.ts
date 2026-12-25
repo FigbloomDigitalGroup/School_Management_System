@@ -85,6 +85,14 @@ export const HR_HANDOFF_IMPLIED: readonly string[] = ["resource.hr.handoff"];
  */
 export const HR_LEAVE_APPROVALS_IMPLIED: readonly string[] = ["resource.hr.leave_approvals"];
 
+/**
+ * Expenses and other income (docs/EXPENSES.md; migration 213): what the school has paid out and what it received besides fees. Implied by
+ * the Fees area however it is held (a direct grant, a school role, or an organisation administrator's delegation of `area.fees`): the
+ * bursar records them. School administrators hold both through the role catalogue. Their own permissions, kept apart from
+ * FEES_AREA_IMPLIED (which is pinned on its own), so a school could later give one without the other.
+ */
+export const EXPENSES_IMPLIED: readonly string[] = ["resource.expense.read", "resource.expense.write"];
+
 /** Resource permissions implied by the Communication admin area (legacy announcements composer). */
 export const COMMUNICATION_AREA_IMPLIED: readonly string[] = [
   "resource.announcement.read",
@@ -284,6 +292,7 @@ export async function loadEffectivePermissions(
     }
     if (areas.has("fees")) {
       for (const code of FEES_AREA_IMPLIED) perms.add(code);
+      for (const code of EXPENSES_IMPLIED) perms.add(code);
       for (const code of HR_HANDOFF_IMPLIED) perms.add(code);
       for (const code of HR_LEAVE_APPROVALS_IMPLIED) perms.add(code);
     }
@@ -335,6 +344,7 @@ export async function loadEffectivePermissions(
     }
     if (delegated.has("area.fees")) {
       for (const code of FEES_AREA_IMPLIED) perms.add(code);
+      for (const code of EXPENSES_IMPLIED) perms.add(code);
       for (const code of HR_LEAVE_APPROVALS_IMPLIED) perms.add(code);
     }
     if (delegated.has("area.communication")) {

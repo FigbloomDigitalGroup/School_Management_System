@@ -1,0 +1,258 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { AppPool } from "../../db/pool.js";
+import { parseIdempotencyKey, runIdempotent } from "../../modules/idempotency/idempotency.js";
+import { requirePermission } from "../../modules/rbac/authorize.js";
+import { parseSearchTerm } from "../../modules/directory/search.js";
+import {
+  createExpenseCategory,
+  getExpense,
+  listExpenseCategories,
+  listExpenses,
+  recordExpense,
+  updateExpense,
+  updateExpenseCategory,
+  voidExpense,
+} from "../../modules/finance/expenses.js";
+import { ENTRY_METHODS, MAX_NOTE, MAX_PARTY, MAX_REFERENCE, type EntryFilters } from "../../modules/finance/moneyEntries.js";
+import { getOtherIncome, listOtherIncome, recordOtherIncome, updateOtherIncome, voidOtherIncome } from "../../modules/finance/otherIncome.js";
+import { calendarDateString } from "../schemas.js";
+import { validationError } from "../errors.js";
+import { assertUuid, inTenant, optionalBool, optionalUuid, pageFrom } from "../routeKit.js";
+import { parseOrThrow } from "../validation.js";
+
+/**
+ * Expenses and other income (docs/EXPENSES.md, migration 213): what the school has paid out, what it received besides fees, and the expense
+ * categories. Their own permissions, `resource.expense.read` and `resource.expense.write`: the school's administrators and holders of the
+ * Fees area (the bursar) have both; teachers, other staff, parents and students have neither. Registered next to the finance routes.
+ */
+
+const Minor = z.number().int().positive().max(100_000_000_000);
+const Method = z.enum(ENTRY_METHODS);
+const Party = z.string().min(1).max(MAX_PARTY);
+const Reference = z.string().max(MAX_REFERENCE).nullable().optional();
+const Note = z.string().max(MAX_NOTE).nullable().optional();
+const atLeastOne = (v: object) => Object.keys(v).length > 0;
+
+const CategoryBody = z.strictObject({ name: z.string().min(1).max(60) });
+const CategoryPatch = z
+  .strictObject({
+    name: z.string().min(1).max(60).optional(),
+    sort_order: z.number().int().min(0).max(10_000).optional(),
+    archived: z.boolean().optional(),
+  })
+  .refine(atLeastOne, { message: "at least one field" });
+
+const ExpenseBody = z.strictObject({
+  spent_on: calendarDateString,
+  category_id: z.guid(),
+  amount_minor: Minor,
+  payee: Party,
+  method: Method,
+  reference: Reference,
+  note: Note,
+});
+const ExpensePatch = z
+  .strictObject({
+    spent_on: calendarDateString.optional(),
+    category_id: z.guid().optional(),
+    amount_minor: Minor.optional(),
+    payee: Party.optional(),
+    method: Method.optional(),
+    reference: Reference,
+    note: Note,
+  })
+  .refine(atLeastOne, { message: "at least one field" });
+
+const OtherIncomeBody = z.strictObject({
+  received_on: calendarDateString,
+  source: Party,
+  amount_minor: Minor,
+  method: Method,
+  reference: Reference,
+  note: Note,
+});
+const OtherIncomePatch = z
+  .strictObject({
+    received_on: calendarDateString.optional(),
+    source: Party.optional(),
+    amount_minor: Minor.optional(),
+    method: Method.optional(),
+    reference: Reference,
+    note: Note,
+  })
+  .refine(atLeastOne, { message: "at least one field" });
+
+const VoidBody = z.strictObject({ reason: z.string().min(3).max(300) });
+
+const T = "/v1/tenants/{tenantId}/finance";
+/** Request bodies by OpenAPI operation key; merged into FINANCE_REQUEST_SCHEMAS (routes/finance.ts), compared with the spec by test/openapi.stage11.contract.test.ts. */
+export const EXPENSES_REQUEST_SCHEMAS = {
+  [`POST ${T}/expense-categories`]: CategoryBody,
+  [`PATCH ${T}/expense-categories/{categoryId}`]: CategoryPatch,
+  [`POST ${T}/expenses`]: ExpenseBody,
+  [`PATCH ${T}/expenses/{expenseId}`]: ExpensePatch,
+  [`POST ${T}/expenses/{expenseId}/void`]: VoidBody,
+  [`POST ${T}/other-income`]: OtherIncomeBody,
+  [`PATCH ${T}/other-income/{incomeId}`]: OtherIncomePatch,
+  [`POST ${T}/other-income/{incomeId}/void`]: VoidBody,
+} as const;
+
+const P = "/v1/tenants/:tenantId/finance";
+const READ = "resource.expense.read" as const;
+const WRITE = "resource.expense.write" as const;
+
+/** The filters both lists take: `from`, `to`, `method`, `q` and `voided`. */
+function entryFilters(q: Record<string, unknown>): EntryFilters {
+  const day = (value: unknown, field: string): string | undefined => {
+    if (value === undefined || value === null || value === "") return undefined;
+    const parsed = calendarDateString.safeParse(value);
+    if (!parsed.success) throw validationError(`${field} must be a calendar date (YYYY-MM-DD)`);
+    return parsed.data;
+  };
+  const method = q.method === undefined || q.method === "" ? undefined : Method.safeParse(q.method);
+  if (method && !method.success) throw validationError(`method must be one of ${ENTRY_METHODS.join(", ")}`);
+  return { from: day(q.from, "from"), to: day(q.to, "to"), method: method?.data, q: parseSearchTerm(q.q), voided: optionalBool(q.voided, "voided") };
+}
+
+export async function registerExpensesRoutes(app: FastifyInstance, pool: AppPool): Promise<void> {
+  // ------------------------------------------------------------------ categories
+  app.get(`${P}/expense-categories`, async (request) => {
+    const params = request.params as { tenantId: string };
+    const archived = optionalBool((request.query as Record<string, unknown>).archived, "archived");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, READ, { ip, deferAudit: true });
+      return { expense_categories: await listExpenseCategories(tx, { tenantId: params.tenantId, archived }) };
+    });
+  });
+
+  app.post(`${P}/expense-categories`, async (request, reply) => {
+    const params = request.params as { tenantId: string };
+    const body = parseOrThrow(CategoryBody, request.body, "name is required (1-60 characters)");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
+      return { expense_category: await createExpenseCategory(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, name: body.name, ip }) };
+    });
+    return reply.status(201).send(out);
+  });
+
+  app.patch(`${P}/expense-categories/:categoryId`, async (request) => {
+    const params = request.params as { tenantId: string; categoryId: string };
+    assertUuid(params.categoryId, "categoryId");
+    const body = parseOrThrow(CategoryPatch, request.body, "at least one of name, sort_order and archived is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
+      return { expense_category: await updateExpenseCategory(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, categoryId: params.categoryId, ...body, ip }) };
+    });
+  });
+
+  // ------------------------------------------------------------------ expenses
+  app.get(`${P}/expenses`, async (request) => {
+    const params = request.params as { tenantId: string };
+    const q = request.query as Record<string, unknown>;
+    const page = pageFrom(request);
+    const filters = { ...entryFilters(q), categoryId: optionalUuid(q.category_id, "category_id") };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, READ, { ip, deferAudit: true });
+      const out = await listExpenses(tx, { tenantId: params.tenantId, filters, page });
+      return { expenses: out.items, totals: out.totals, page: out.page };
+    });
+  });
+
+  // An Idempotency-Key makes a double click, or a retry after a lost answer, record one expense: the replay answers the same one as it is now.
+  app.post(`${P}/expenses`, async (request, reply) => {
+    const params = request.params as { tenantId: string };
+    const body = parseOrThrow(ExpenseBody, request.body, "spent_on, category_id, amount_minor, payee and method are required");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
+      return runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: `POST ${P}/expenses`,
+        fingerprintInput: { params, body },
+        status: 201,
+        execute: async () => {
+          const expense = await recordExpense(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body, ip });
+          return { value: { expense }, resourceType: "expense", resourceId: expense.id };
+        },
+        replay: async (_t, id) => ({ expense: await getExpense(tx, { tenantId: params.tenantId, expenseId: id }) }),
+      });
+    });
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
+  });
+
+  app.patch(`${P}/expenses/:expenseId`, async (request) => {
+    const params = request.params as { tenantId: string; expenseId: string };
+    assertUuid(params.expenseId, "expenseId");
+    const patch = parseOrThrow(ExpensePatch, request.body, "at least one field is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
+      return { expense: await updateExpense(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, expenseId: params.expenseId, patch, ip }) };
+    });
+  });
+
+  app.post(`${P}/expenses/:expenseId/void`, async (request) => {
+    const params = request.params as { tenantId: string; expenseId: string };
+    assertUuid(params.expenseId, "expenseId");
+    const body = parseOrThrow(VoidBody, request.body, "reason is required (3-300 characters)");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
+      return { expense: await voidExpense(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, expenseId: params.expenseId, reason: body.reason, ip }) };
+    });
+  });
+
+  // ------------------------------------------------------------------ other income
+  app.get(`${P}/other-income`, async (request) => {
+    const params = request.params as { tenantId: string };
+    const page = pageFrom(request);
+    const filters = entryFilters(request.query as Record<string, unknown>);
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, READ, { ip, deferAudit: true });
+      const out = await listOtherIncome(tx, { tenantId: params.tenantId, filters, page });
+      return { other_income: out.items, totals: out.totals, page: out.page };
+    });
+  });
+
+  app.post(`${P}/other-income`, async (request, reply) => {
+    const params = request.params as { tenantId: string };
+    const body = parseOrThrow(OtherIncomeBody, request.body, "received_on, source, amount_minor and method are required");
+    const out = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
+      return runIdempotent(tx, {
+        key: parseIdempotencyKey(request.headers["idempotency-key"]),
+        config: app.appConfig,
+        routeTemplate: `POST ${P}/other-income`,
+        fingerprintInput: { params, body },
+        status: 201,
+        execute: async () => {
+          const entry = await recordOtherIncome(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, ...body, ip });
+          return { value: { other_income_entry: entry }, resourceType: "other_income", resourceId: entry.id };
+        },
+        replay: async (_t, id) => ({ other_income_entry: await getOtherIncome(tx, { tenantId: params.tenantId, incomeId: id }) }),
+      });
+    });
+    if (out.replayed) reply.header("Idempotent-Replayed", "true");
+    return reply.status(out.status).send(out.value);
+  });
+
+  app.patch(`${P}/other-income/:incomeId`, async (request) => {
+    const params = request.params as { tenantId: string; incomeId: string };
+    assertUuid(params.incomeId, "incomeId");
+    const patch = parseOrThrow(OtherIncomePatch, request.body, "at least one field is required");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
+      return { other_income_entry: await updateOtherIncome(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, incomeId: params.incomeId, patch, ip }) };
+    });
+  });
+
+  app.post(`${P}/other-income/:incomeId/void`, async (request) => {
+    const params = request.params as { tenantId: string; incomeId: string };
+    assertUuid(params.incomeId, "incomeId");
+    const body = parseOrThrow(VoidBody, request.body, "reason is required (3-300 characters)");
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
+      return { other_income_entry: await voidOtherIncome(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, incomeId: params.incomeId, reason: body.reason, ip }) };
+    });
+  });
+}

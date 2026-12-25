@@ -110,6 +110,10 @@ const EXPECTED: Record<string, string[]> = {
   finance_uniform_sales: ["INSERT", "SELECT"],
   // Migration 191 (uniform orders): uniform chosen before it is billed; an order's quantity changes while it waits, then it is billed or cancelled. Nothing is deleted.
   finance_uniform_orders: ["INSERT", "SELECT"],
+  // Migration 213 (expenses and other income): categories are renamed, ordered and archived; an entry is corrected, or cancelled with a reason (column-level UPDATE below). Nothing is deleted.
+  finance_expense_categories: ["INSERT", "SELECT"],
+  finance_expenses: ["INSERT", "SELECT"],
+  finance_other_income: ["INSERT", "SELECT"],
   finance_invoice_adjustments: ["INSERT", "SELECT"],
   finance_payments: ["INSERT", "SELECT"],
   finance_mpesa_events: ["INSERT", "SELECT"],
@@ -292,6 +296,11 @@ const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker"
     finance_uniform_sales: ["void_reason", "voided_at", "voided_by"],
     // Migration 191: a waiting order changes its quantity, then is billed (with its sale) or cancelled.
     finance_uniform_orders: ["billed_at", "cancelled_at", "cancelled_by", "quantity", "sale_id", "updated_at"],
+    // Migration 213: a category's name, order and archive state; an entry's own content, who corrected it, and its cancellation. Who recorded it
+    // and when are fixed, and updated_at is stamped by the triggers (finance_expense_categories_guard, finance_money_entries_guard): in no list.
+    finance_expense_categories: ["archived_at", "name", "sort_order"],
+    finance_expenses: ["amount_minor", "category_id", "method", "note", "payee", "reference", "spent_on", "updated_by", "void_reason", "voided_at", "voided_by"],
+    finance_other_income: ["amount_minor", "method", "note", "received_on", "reference", "source", "updated_by", "void_reason", "voided_at", "voided_by"],
     finance_payments: ["checkout_request_id", "completed_at", "failure_reason", "merchant_request_id", "mpesa_receipt", "status", "updated_at"],
     // Migration 161 also grants UPDATE (storage_object_id) here. NOT BLESSED: no code writes it, INSERT already covers a link at creation,
     // and finance_payment_proofs_guard refuses any change outside these five columns, so the grant can only ever be refused. This test is
@@ -330,6 +339,10 @@ const FINANCE_NEVER_UPDATABLE: Array<[string, string[]]> = [
   // amount_minor left this list in migration 209 (Edit a fee on an invoice; figbloom_app only, guarded; the worker has no finance UPDATE at all)
   ["finance_invoice_lines", ["name", "fee_item_id", "invoice_id", "tenant_id", "category_name", "category_order", "missed_fees_run_id", "created_at"]],
   ["finance_invoice_adjustments", ["to_total_minor", "delta_minor", "reason", "kind", "discount_percent", "removed_line_id", "restores_adjustment_id"]],
+  // Migration 213: a school cannot read the audit log, so the row itself says who recorded an entry and when; none of that is writable
+  ["finance_expense_categories", ["id", "tenant_id", "created_by", "created_at", "updated_at"]],
+  ["finance_expenses", ["id", "tenant_id", "created_by", "created_at", "updated_at"]],
+  ["finance_other_income", ["id", "tenant_id", "created_by", "created_at", "updated_at"]],
   ["jobs", ["tenant_id", "job_type", "payload", "idempotency_key", "enqueued_by_user_id", "attempts", "cancel_reason", "status", "leased_by", "lease_expires_at", "run_after", "last_error_code", "finished_at"]],
 ];
 

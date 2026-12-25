@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { calendarDateString } from "../schemas.js";
 import { ArrearsImportBody, CarryForwardBody } from "./schoolOperations.js";
+import { EXPENSES_REQUEST_SCHEMAS } from "./expenses.js";
 import { UNIFORM_REQUEST_SCHEMAS } from "./uniform.js";
 import { MpesaConnectionBody } from "./mpesaConnection.js";
 import { FEE_STRUCTURE_REQUEST_SCHEMAS, MAX_MISSED_FEES } from "./feeStructure.js";
@@ -238,6 +239,8 @@ export const FINANCE_REQUEST_SCHEMAS = {
   ...UNIFORM_REQUEST_SCHEMAS,
   // fee structure (slice 1, routes/feeStructure.ts): categories, fees and choices
   ...FEE_STRUCTURE_REQUEST_SCHEMAS,
+  // expenses and other income (migration 213, routes/expenses.ts): categories, entries, corrections and cancellations
+  ...EXPENSES_REQUEST_SCHEMAS,
 } as const;
 
 const P = "/v1/tenants/:tenantId/finance";
