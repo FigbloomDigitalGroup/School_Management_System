@@ -4,31 +4,26 @@ import { PageHead } from "../../components/ConsoleShell";
 import { Button } from "../../components/ui/Button";
 import { useAddressState } from "../../lib/addressState";
 import { useTenantSession } from "../../lib/sessionContext";
+import { ExpenseBudgetPanel } from "./ExpenseBudgetPanel";
 import { ExpenseCategoriesPanel } from "./ExpenseCategoriesPanel";
 import { EntriesPanel } from "./ExpensesEntries";
-import { EXPENSES_TABS, WORDS, datesOnly, filtersFrom, paramsOf, tabFrom, type ExpensesTab, type ListFilters } from "./ExpensesView";
-
-interface Shown {
-  tab: ExpensesTab;
-  filters: ListFilters;
-}
-const readShown = (params: URLSearchParams): Shown => ({ tab: tabFrom(params), filters: filtersFrom(params) });
-const writeShown = (shown: Shown): URLSearchParams => paramsOf(shown.tab, shown.filters);
+import { EXPENSES_TABS, WORDS, datesOnly, shownFrom, shownParams, type ExpensesTab } from "./ExpensesView";
 
 /**
- * Expenses (admin/expenses, API build, migration 213): what the school pays out (Spending), the money it receives that is not fees (Other income)
- * and the categories expenses are filed under. For school administrators and holders of the Fees area; the API decides, and its refusal is
- * shown as said. The tab and the filters are in the address, so a reload keeps them and another page can link to the entries behind a figure.
+ * Expenses (admin/expenses, API build, migrations 213 and 214): what the school pays out (Spending), the money it receives that is not fees (Other
+ * income), what it means to spend in the year (Budget) and the categories expenses are filed under. For school administrators and holders of the
+ * Fees area; the API decides, and its refusal is shown as said. The tab, the filters and the budget's year are in the address, so a reload keeps
+ * them and another page can link to the entries behind a figure.
  */
 export function Expenses() {
   const { tenant } = useTenantSession();
-  const [{ tab, filters }, show] = useAddressState(readShown, writeShown);
+  const [{ tab, filters, year }, show] = useAddressState(shownFrom, shownParams);
   // the window for a new expense, a new entry or a new category: its button is up here, the window belongs to the tab
   const [adding, setAdding] = useState(false);
 
   function openTab(next: ExpensesTab) {
     setAdding(false);
-    show({ tab: next, filters: datesOnly(filters) });
+    show({ tab: next, filters: datesOnly(filters), year: "" });
   }
 
   return (
@@ -43,7 +38,8 @@ export function Expenses() {
             <Link to={`/s/${tenant.slug}/admin/income-expenditure`} className="rounded-md border border-[#D3DAD5] bg-white px-3.5 py-2 text-[12.5px] transition hover:bg-page">
               Income and expenditure
             </Link>
-            <Button variant="accent" onClick={() => setAdding(true)}>{tab === "categories" ? "Add category" : WORDS[tab].record}</Button>
+            {/* the budget's button is on its tab, beside the year it is for */}
+            {tab !== "budget" && <Button variant="accent" onClick={() => setAdding(true)}>{tab === "categories" ? "Add category" : WORDS[tab].record}</Button>}
           </>
         }
       />
@@ -67,9 +63,11 @@ export function Expenses() {
         </div>
 
         <div role="tabpanel" id={`expenses-panel-${tab}`} aria-labelledby={`expenses-tab-${tab}`}>
-          {tab === "categories"
-            ? <ExpenseCategoriesPanel adding={adding} onAddingDone={() => setAdding(false)} />
-            : <EntriesPanel key={tab} kind={tab} filters={filters} onFilters={(next) => show({ tab, filters: next })} recording={adding} onRecord={() => setAdding(true)} onRecordingDone={() => setAdding(false)} />}
+          {tab === "categories" && <ExpenseCategoriesPanel adding={adding} onAddingDone={() => setAdding(false)} />}
+          {tab === "budget" && <ExpenseBudgetPanel year={year} onYear={(id) => show({ tab, filters, year: id })} />}
+          {(tab === "spending" || tab === "income") && (
+            <EntriesPanel key={tab} kind={tab} filters={filters} onFilters={(next) => show({ tab, filters: next, year })} recording={adding} onRecord={() => setAdding(true)} onRecordingDone={() => setAdding(false)} />
+          )}
         </div>
       </div>
     </>

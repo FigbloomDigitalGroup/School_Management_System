@@ -1,5 +1,5 @@
 import {
-  MONEY_ENTRY_LIMITS, PAYMENT_METHOD_SHORT, countryProfile,
+  MONEY_ENTRY_LIMITS, PAYMENT_METHOD_SHORT, countryProfile, formatMoney,
   type ApiEntryMethod, type ApiEntryTotals, type ApiExpense, type ApiExpenseCategory, type ApiOtherIncome, type ExpenseFilter,
 } from "@figbloom/shared";
 import { countOf, formatReportDate, readDay } from "./financeReportText";
@@ -15,13 +15,14 @@ export const expensesKey = (tenantId: string, ...parts: string[]): string => [te
 
 // ---------------------------------------------------------------- the tabs and their words
 
-export type ExpensesTab = "spending" | "income" | "categories";
+export type ExpensesTab = "spending" | "income" | "budget" | "categories";
 /** The two lists of entries: what was paid out, and what came in besides fees. */
 export type EntryKind = "spending" | "income";
 
 export const EXPENSES_TABS: readonly { key: ExpensesTab; label: string }[] = [
   { key: "spending", label: "Spending" },
   { key: "income", label: "Other income" },
+  { key: "budget", label: "Budget" },
   { key: "categories", label: "Categories" },
 ];
 
@@ -223,6 +224,30 @@ export function paramsOf(tab: ExpensesTab, filters: ListFilters = NO_FILTERS): U
 /** What stays when another tab is opened: the dates. A category, a method or a search is about the list it was picked on. */
 export const datesOnly = (f: ListFilters): ListFilters => ({ ...NO_FILTERS, period: f.period, from: f.from, to: f.to });
 
+/** What the page shows, as its address says it. */
+export interface ShownExpenses {
+  tab: ExpensesTab;
+  filters: ListFilters;
+  /** The academic year of the Budget tab; blank for the school's current one. */
+  year: string;
+}
+
+export function shownFrom(params: URLSearchParams): ShownExpenses {
+  const tab = tabFrom(params);
+  return { tab, filters: filtersFrom(params), year: tab === "budget" ? params.get("year") ?? "" : "" };
+}
+
+export function shownParams({ tab, filters, year }: ShownExpenses): URLSearchParams {
+  const p = paramsOf(tab, filters);
+  if (tab === "budget" && year !== "") p.set("year", year);
+  return p;
+}
+
+/** This page, under /s/<slug>/, showing exactly the entries that make a figure: these days, this category, without the cancelled ones. */
+export function entriesPath(kind: EntryKind, days: { from: string; to: string }, categoryId = ""): string {
+  return `admin/expenses?${paramsOf(kind, { ...NO_FILTERS, period: "dates", from: days.from, to: days.to, categoryId, hideCancelled: true })}`;
+}
+
 /** Whether a filter leaves entries out (cancelled ones hidden do not count: they are in no total either way). */
 export function isFiltered(kind: EntryKind, f: ListFilters): boolean {
   return (f.period !== "all" && !(f.period === "dates" && f.from === "" && f.to === "")) || (kind === "spending" && f.categoryId !== "") || f.method !== "" || f.search.trim() !== "";
@@ -318,15 +343,16 @@ export function momentWords(iso: string, timeZone?: string): string {
   return `${formatReportDate(`${part("year")}-${part("month")}-${part("day")}`)}, ${part("hour")}:${part("minute")}`;
 }
 
-const did = (what: string, by: string | null, at: string | null, timeZone?: string): string | null =>
+/** "Recorded by Grace Wanjiku on 12 Dec 2026, 14:05"; null when it never was. */
+export const whoDidIt = (what: string, by: string | null, at: string | null, timeZone?: string): string | null =>
   at === null ? null : `${what}${by ? ` by ${by}` : ""} on ${momentWords(at, timeZone)}`;
 
 /** Who recorded an entry, who corrected it last and who cancelled it, one line each, oldest first. */
 export function historyLines(e: MoneyEntry, timeZone?: string): string[] {
   return [
-    did("Recorded", e.recordedBy, e.recordedAt, timeZone),
-    did("Corrected", e.correctedBy, e.correctedAt, timeZone),
-    did("Cancelled", e.cancelledBy, e.cancelledAt, timeZone),
+    whoDidIt("Recorded", e.recordedBy, e.recordedAt, timeZone),
+    whoDidIt("Corrected", e.correctedBy, e.correctedAt, timeZone),
+    whoDidIt("Cancelled", e.cancelledBy, e.cancelledAt, timeZone),
   ].filter((l): l is string => l !== null);
 }
 
@@ -365,22 +391,34 @@ export const contentOfEntry = (e: MoneyEntry): EntryContent => ({
 /** "Amount (KSh)". */
 export const amountLabel = (country: string): string => `Amount (${countryProfile(country).currencySymbol})`;
 
+type ReadFigures = { ok: true; cents: number } | { ok: false; message: string };
+
 /**
- * An amount as typed, in cents. Cents may be typed ("1250.50") and thousands may be set apart with commas or spaces, but only where thousands go:
+ * Money as typed, in cents. Cents may be typed ("1250.50") and thousands may be set apart with commas or spaces, but only where thousands go:
  * "12,50" is asked about, never read as 1,250.
  */
-export function readAmount(text: string): { ok: true; cents: number } | { ok: false; message: string } {
+export function readFigures(text: string): ReadFigures {
   const t = text.trim();
-  if (t === "") return { ok: false, message: "Enter the amount." };
   const digitsOnly = /^\d+(\.\d+)?$/.test(t);
   const grouped = /^\d{1,3}([, ]\d{3})+(\.\d+)?$/.test(t);
   if (!digitsOnly && !grouped) return { ok: false, message: "Enter the amount in figures, like 1250, 1,250 or 1250.50." };
   const [whole, cents = ""] = t.replace(/[, ]/g, "").split(".") as [string, string?];
   if (cents.length > 2) return { ok: false, message: "Enter cents with at most two figures, like 1250.50." };
   const value = Number(whole) * 100 + Number(cents.padEnd(2, "0"));
-  if (value <= 0) return { ok: false, message: "The amount must be more than 0." };
-  if (value > MONEY_ENTRY_LIMITS.amountMinor) return { ok: false, message: "That amount is too large." };
-  return { ok: true, cents: value };
+  return value > MONEY_ENTRY_LIMITS.amountMinor ? { ok: false, message: "That amount is too large." } : { ok: true, cents: value };
+}
+
+/** What a box is read as, with its thousands set apart: "KSh 1,250,000". Nobody should have to count noughts; below 1,000 there are none to count. */
+export function readBack(text: string, country: string): string | undefined {
+  const read = readFigures(text);
+  return read.ok && read.cents >= 100_000 ? formatMoney(read.cents, country) : undefined;
+}
+
+/** The amount of an entry: it must be there, and be more than 0. */
+export function readAmount(text: string): ReadFigures {
+  if (text.trim() === "") return { ok: false, message: "Enter the amount." };
+  const read = readFigures(text);
+  return read.ok && read.cents === 0 ? { ok: false, message: "The amount must be more than 0." } : read;
 }
 
 /** Reads the form: what to send, or what is wrong beside each field. */

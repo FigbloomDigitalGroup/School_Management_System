@@ -4,9 +4,9 @@ import { isApiError } from "./errors";
 import type { components } from "./schema";
 
 /**
- * Expenses and other income on apps/api (apps/api/docs/EXPENSES.md, migration 213): what the school has paid out, under categories it may rename,
- * add to and archive, and the money it received that is not a fee payment (a grant, a donation, hall hire); and the income and expenditure report
- * made of them and the fee payments.
+ * Expenses and other income on apps/api (apps/api/docs/EXPENSES.md, migrations 213 and 214): what the school has paid out, under categories it may
+ * rename, add to and archive, and the money it received that is not a fee payment (a grant, a donation, hall hire); what it means to spend under each
+ * category in a year; and the income and expenditure report made of them and the fee payments.
  *
  *  - An entry is dated the day the money moved. A day that has not come yet is refused.
  *  - A wrong entry is corrected, or cancelled with a reason. A cancelled entry leaves every total, stays in the list and is final.
@@ -22,6 +22,7 @@ export type ApiExpense = components["schemas"]["FinanceExpense"];
 export type ApiOtherIncome = components["schemas"]["FinanceOtherIncome"];
 export type ApiEntryTotals = components["schemas"]["FinanceEntryTotals"];
 export type ApiEntryMethod = ApiExpense["method"];
+export type ApiExpenseBudget = components["schemas"]["FinanceExpenseBudget"];
 export type ApiFinanceYear = components["schemas"]["FinancePeriodYear"];
 export type ApiFinanceTerm = components["schemas"]["FinancePeriodTerm"];
 export type ApiIncomeExpenditure = components["schemas"]["FinanceIncomeAndExpenditureReport"];
@@ -292,6 +293,32 @@ export async function apiCancelOtherIncome(id: string, reason: string, tenantId?
   const body = { reason: checkedReason(reason) };
   const r = await inWords(() => apiClient().post("/v1/tenants/{tenantId}/finance/other-income/{incomeId}/void", { path: { tenantId: tid, incomeId: id }, body, tenantId: tid }));
   return r.other_income_entry;
+}
+
+// ---------------------------------------------------------------- the budget
+
+/** What the school means to spend under a category in the year, in cents: 0 or more; null takes the budget away. */
+export interface BudgetAmount {
+  categoryId: string;
+  amountCents: number | null;
+}
+
+/** The budget of an academic year, with what was spent under each category in the year's days. */
+export async function apiExpenseBudget(academicYearId: string, tenantId?: string): Promise<ApiExpenseBudget> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await inWords(() => apiClient().get("/v1/tenants/{tenantId}/finance/expense-budget", { path: { tenantId: tid }, query: { academic_year_id: academicYearId }, tenantId: tid }));
+  return r.expense_budget;
+}
+
+/** Sets, changes or takes away the budget of the categories named, and answers the whole of it. The categories left out keep theirs. */
+export async function apiSetExpenseBudget(academicYearId: string, amounts: readonly BudgetAmount[], tenantId?: string): Promise<ApiExpenseBudget> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await inWords(() => apiClient().put("/v1/tenants/{tenantId}/finance/expense-budget", {
+    path: { tenantId: tid },
+    body: { academic_year_id: academicYearId, amounts: amounts.map((a) => ({ category_id: a.categoryId, amount_minor: a.amountCents })) },
+    tenantId: tid,
+  }));
+  return r.expense_budget;
 }
 
 // ---------------------------------------------------------------- income and expenditure

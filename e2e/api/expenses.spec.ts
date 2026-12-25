@@ -42,7 +42,7 @@ async function signInAdmin(page: Page, seed: SeedOutput) {
 }
 
 test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
-  test("admin records an expense, finds it by typed dates, corrects it, sees it in the report and cancels it, and files one under a new category", async ({ page }) => {
+  test("admin records an expense under a new category, finds it by typed dates, corrects it, sees it in the report and beside the budget, and cancels it", async ({ page }) => {
     test.setTimeout(90_000);
     const seed = loadSeed();
     const errors: string[] = [];
@@ -121,7 +121,23 @@ test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
     await expect(main.getByText("1 expense · 15 Jan 2026", { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(row).toHaveCount(1);
 
-    // 6. Cancel it with a reason: it leaves the total and stays in the list, to be read only.
+    // 6. A budget for the category in the year: only that box is filled in, and what was spent and what is left stand beside it, here and in the
+    // report of the whole year. The category's name opens its expenses.
+    await main.getByRole("tab", { name: "Budget" }).click();
+    await main.getByRole("button", { name: /^(Set the|Edit) budget$/ }).click();
+    await dialog.getByLabel(category).fill("1,000");
+    await dialog.getByRole("button", { name: "Save budget" }).click();
+    await expect(page.getByText(/^Budget for .+ saved\.$/)).toBeVisible({ timeout: 10_000 });
+    const planned = main.locator("tr", { hasText: category });
+    await expect(planned).toContainText("KSh 300 over");
+    const year = await main.locator("#budget-year").inputValue();
+    await page.goto(`/s/${seed.slug}/admin/income-expenditure?year=${year}`);
+    await expect(main.getByRole("columnheader", { name: "Budget" }).first()).toBeVisible({ timeout: 10_000 });
+    await expect(line).toContainText(/KSh 1,000.*KSh 1,300/);
+    await page.goto(`/s/${seed.slug}/admin/expenses?from=2026-01-15&to=2026-01-15&q=${encodeURIComponent(shop)}&cancelled=hide`);
+    await expect(row).toHaveCount(1, { timeout: 10_000 });
+
+    // 7. Cancel it with a reason: it leaves the total and stays in the list, to be read only.
     // (the report's link hides cancelled expenses; the box goes away with the click while none is cancelled)
     await main.getByLabel("Hide cancelled expenses").click();
     await expect(page).not.toHaveURL(/cancelled=hide/);
@@ -137,7 +153,7 @@ test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
     await expect(dialog.locator("input, select, textarea")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Close" }).first().click();
 
-    // 7. And it is no longer in the report.
+    // 8. And it is no longer in the report.
     await reportDay();
     await expect(line).toHaveCount(0);
 

@@ -32811,6 +32811,108 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/expense-budget:
+    get:
+      tags:
+        - finance
+      summary: The expense budget of an academic year, beside what was spent
+      description: "One amount for each expense category in the academic year, with what the live expenses of the year's own
+        days come to under it (its holidays included): the figures of the income and expenditure report for the same
+        year. A budget is a plan: it stops no expense. Permission: `resource.expense.read` (school administrators and
+        holders of the Fees admin area)."
+      operationId: financeGetExpenseBudget
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: academic_year_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - expense_budget
+                properties:
+                  expense_budget:
+                    $ref: "#/components/schemas/FinanceExpenseBudget"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags:
+        - finance
+      summary: Set, change or take away the budget of expense categories for an academic year
+      description: "Only the categories named change; the others keep their budget, so two people who work on different
+        categories do not undo each other's. `amount_minor` may be 0 (nothing is to be spent); `null` takes the budget
+        of the category away. An archived category may be named too. Safe to repeat: an amount that is already so
+        changes nothing. 404: the year, or one of the categories, does not exist; nothing is changed then. Permission:
+        `resource.expense.write` (school administrators and holders of the Fees admin area)."
+      operationId: financeSetExpenseBudget
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.write
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceSetExpenseBudgetRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - expense_budget
+                properties:
+                  expense_budget:
+                    $ref: "#/components/schemas/FinanceExpenseBudget"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/finance/periods:
     get:
       tags:
@@ -53077,6 +53179,7 @@ components:
         - archived
         - count
         - amount_minor
+        - budget_minor
       properties:
         category_id:
           type: string
@@ -53092,6 +53195,96 @@ components:
         amount_minor:
           type: integer
           description: Money in minor units (cents; 100 = KES 1). Never a float.
+        budget_minor:
+          type:
+            - integer
+            - "null"
+          description: Money in minor units (cents; 100 = KES 1). Never a float. What the school means to spend under it in
+            the academic year. Null when it has not said, and for a period that is not a whole academic year.
+    FinanceExpenseBudget:
+      type: object
+      additionalProperties: false
+      required:
+        - academic_year_id
+        - academic_year_label
+        - from
+        - to
+        - categories
+        - total_spent_minor
+        - total_budget_minor
+        - changed_at
+        - changed_by_name
+      properties:
+        academic_year_id:
+          type: string
+          format: uuid
+        academic_year_label:
+          type: string
+        from:
+          type: string
+          format: date
+          description: "The year's own first day: what was spent is counted from it."
+        to:
+          type: string
+          format: date
+          description: The year's own last day.
+        categories:
+          type: array
+          description: "A line per category, in the school's own order: every category that takes expenses now, with or
+            without a budget, and an archived one that has a budget or expenses in the year."
+          items:
+            $ref: "#/components/schemas/FinanceExpenseCategoryTotal"
+        total_spent_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float. Under every category, also those with no budget.
+        total_budget_minor:
+          type:
+            - integer
+            - "null"
+          description: Money in minor units (cents; 100 = KES 1). Never a float. Null when no category has a budget.
+        changed_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: When a budget of this year was last set, changed or taken away. Null when none ever was.
+        changed_by_name:
+          type:
+            - string
+            - "null"
+          description: "Who did that: their name on the staff list, else on their account."
+    FinanceSetExpenseBudgetRequest:
+      type: object
+      properties:
+        academic_year_id:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+        amounts:
+          minItems: 1
+          maxItems: 200
+          type: array
+          items:
+            type: object
+            properties:
+              category_id:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+              amount_minor:
+                anyOf:
+                  - type: integer
+                    minimum: 0
+                    maximum: 100000000000
+                  - type: "null"
+            required:
+              - category_id
+              - amount_minor
+            additionalProperties: false
+      required:
+        - academic_year_id
+        - amounts
+      additionalProperties: false
     FinanceUnpaidFees:
       type: object
       additionalProperties: false
@@ -53151,6 +53344,7 @@ components:
         - total_income_minor
         - expenses
         - total_spent_minor
+        - total_budget_minor
         - left_over_minor
         - first_expense_on
         - unpaid_fees
@@ -53193,12 +53387,18 @@ components:
         expenses:
           type: array
           description: "A line per category, in the school's own order: every category that takes expenses now, also with
-            nothing under it, and an archived one that has expenses in the period."
+            nothing under it, and an archived one that has expenses in the period or, for a whole year, a budget."
           items:
             $ref: "#/components/schemas/FinanceExpenseCategoryTotal"
         total_spent_minor:
           type: integer
           description: Money in minor units (cents; 100 = KES 1). Never a float.
+        total_budget_minor:
+          type:
+            - integer
+            - "null"
+          description: Money in minor units (cents; 100 = KES 1). Never a float. What the school means to spend in the
+            academic year. Null for a term and for two days, and when no category has a budget.
         left_over_minor:
           type: integer
           description: "Money in minor units (cents; 100 = KES 1). Never a float. Total income less total spent: negative when

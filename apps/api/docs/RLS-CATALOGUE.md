@@ -90,6 +90,7 @@ no mode GUC and no application-settable bypass.
 | `finance_expense_categories` | tenant; renamed, ordered and archived, never deleted by the app (it goes with a school that has recorded nothing); the ready-made list is seeded for every school by 213 and a trigger on `tenants` | same | 213 | `finance.expenses` |
 | `finance_expenses` | tenant; corrected while live, then cancelled with a reason, never deleted; guard trigger (who recorded it never changes, a cancelled entry is final) | same | 213 | `finance.expenses` |
 | `finance_other_income` | tenant; the same rules and the same guard as `finance_expenses` | same | 213 | `finance.expenses` |
+| `finance_expense_budgets` | tenant; one amount per category and academic year, set, changed and emptied, never deleted | same | 214 | `finance.incomeExpenditure` |
 | `finance_invoice_adjustments` | tenant, append-only | same (+ worker read) | 037 | `stage11.finance` |
 | `finance_payments` | tenant; settled payments immutable | same (+ worker settles pending prompts) | 037 | `stage11.finance` |
 | `finance_mpesa_events` | tenant, append-only provider log (masked phone) | same (+ worker insert) | 038 | `stage11.finance` |

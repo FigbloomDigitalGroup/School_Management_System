@@ -4,8 +4,8 @@ import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } fro
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { ApiError, userMessage } from "./errors";
 import {
-  MONEY_ENTRIES_PER_PAGE, apiCancelExpense, apiCancelOtherIncome, apiCreateExpenseCategory, apiExpensesPage, apiFinancePeriods, apiIncomeExpenditure, apiListExpenseCategories,
-  apiOtherIncomePage, apiRecordExpense, apiRecordOtherIncome, apiUpdateExpense, apiUpdateExpenseCategory, apiUpdateOtherIncome, cancelReasonProblem, expensesRefusalText,
+  MONEY_ENTRIES_PER_PAGE, apiCancelExpense, apiCancelOtherIncome, apiCreateExpenseCategory, apiExpenseBudget, apiExpensesPage, apiFinancePeriods, apiIncomeExpenditure, apiListExpenseCategories,
+  apiOtherIncomePage, apiRecordExpense, apiRecordOtherIncome, apiSetExpenseBudget, apiUpdateExpense, apiUpdateExpenseCategory, apiUpdateOtherIncome, cancelReasonProblem, expensesRefusalText,
 } from "./expensesApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
@@ -147,6 +147,29 @@ describe("one entry", () => {
     expect(cancelReasonProblem("   ab  ")).toMatch(/at least 3/);
     expect(cancelReasonProblem(" abc ")).toBeNull();
     expect(cancelReasonProblem("a".repeat(300))).toBeNull();
+  });
+});
+
+describe("the budget", () => {
+  const YEAR = "60000001-1111-4111-8111-111111111111";
+  const B = `${F}/expense-budget`;
+  const answer = { academic_year_id: YEAR, academic_year_label: "2026", total_budget_minor: 900 };
+
+  it("reads the budget of one year, and sets the categories named: an amount, nothing at all, or no budget", async () => {
+    boot({ [`GET ${B}`]: { body: { expense_budget: answer } }, [`PUT ${B}`]: { body: { expense_budget: answer } } });
+    expect(await apiExpenseBudget(YEAR)).toEqual(answer);
+    expect(Object.fromEntries(api.calls[0]!.query)).toEqual({ academic_year_id: YEAR });
+    expect(await apiSetExpenseBudget(YEAR, [{ categoryId: CAT, amountCents: 900 }, { categoryId: EXP, amountCents: 0 }, { categoryId: INC, amountCents: null }])).toEqual(answer);
+    expect(api.calls[1]!.body).toEqual({
+      academic_year_id: YEAR,
+      amounts: [{ category_id: CAT, amount_minor: 900 }, { category_id: EXP, amount_minor: 0 }, { category_id: INC, amount_minor: null }],
+    });
+  });
+
+  it("says a refusal in words", async () => {
+    boot({ [`GET ${B}`]: refused("not_found", 404, "Academic year not found"), [`PUT ${B}`]: refused("forbidden", 403, "Missing permission") });
+    await expect(apiExpenseBudget(YEAR)).rejects.toThrow("That term or year could not be found");
+    await expect(apiSetExpenseBudget(YEAR, [{ categoryId: CAT, amountCents: 1 }])).rejects.toThrow("Ask someone who manages Fees");
   });
 });
 

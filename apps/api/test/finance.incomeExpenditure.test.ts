@@ -6,8 +6,9 @@ import { createTestApp, type FixtureIds } from "./support.js";
 import { loadSpec, responseSchema, validate } from "./support/openapiConformance.js";
 
 /**
- * The income and expenditure report and the periods it is chosen from (docs/EXPENSES.md, step 3). Who may see it (negative first), the report
- * worked out by hand, its fee payments against the rule of the Collections report, every line against the list it opens, and what is owed.
+ * The income and expenditure report and the periods it is chosen from (docs/EXPENSES.md, step 3), and the budget beside its spending (step 4). Who may
+ * see it (negative first), the report worked out by hand, its fee payments against the rule of the Collections report, every line against the list it
+ * opens, what is owed, and the budget.
  */
 
 type Json = Record<string, any>;
@@ -45,14 +46,14 @@ describe("income and expenditure report", () => {
       c.release();
     }
   };
-  const api = (method: "GET" | "POST" | "PATCH", path: string, payload?: unknown, who = "admin", tenant = A()) =>
+  const api = (method: "GET" | "POST" | "PATCH" | "PUT", path: string, payload?: unknown, who = "admin", tenant = A()) =>
     ctx.app.inject({
       method,
       url: `/v1/tenants/${tenant}${path}`,
       headers: { ...(who === "nobody" ? {} : { authorization: `Bearer ${tokens[who]}` }), "x-tenant-id": tenant },
       ...(payload === undefined ? {} : { payload: payload as Json }),
     });
-  const ok = async (method: "GET" | "POST" | "PATCH", path: string, payload?: unknown, status = 200, who = "admin") => {
+  const ok = async (method: "GET" | "POST" | "PATCH" | "PUT", path: string, payload?: unknown, status = 200, who = "admin") => {
     const res = await api(method, `/finance${path}`, payload, who);
     expect(res.statusCode, `${who} ${method} ${path} ${res.body}`).toBe(status);
     return res.json() as Json;
@@ -162,6 +163,7 @@ describe("income and expenditure report", () => {
   beforeEach(async () => {
     await owner(`DELETE FROM finance_expenses`);
     await owner(`DELETE FROM finance_other_income`);
+    await owner(`DELETE FROM finance_expense_budgets`);
     await owner(`DELETE FROM finance_expense_categories WHERE created_by IS NOT NULL`);
     await owner(`UPDATE finance_expense_categories SET archived_at = NULL WHERE archived_at IS NOT NULL`);
     for (const table of ["finance_payments", "finance_invoice_lines", "finance_invoices"]) await unguarded(`DELETE FROM ${table} WHERE tenant_id = $1`, [A()]);
@@ -239,7 +241,7 @@ describe("income and expenditure report", () => {
       left_over_minor: ksh(2_499.5),
       first_expense_on: "2026-01-30",
     });
-    expect(term.expenses.find((e: Json) => e.category_name === "Salaries")).toEqual({ category_id: cat.Salaries, category_name: "Salaries", archived: false, count: 2, amount_minor: ksh(24_000) });
+    expect(term.expenses.find((e: Json) => e.category_name === "Salaries")).toEqual({ category_id: cat.Salaries, category_name: "Salaries", archived: false, count: 2, amount_minor: ksh(24_000), budget_minor: null });
     expect(lines(term)).toEqual({ Salaries: ksh(24_000), Food: ksh(1_500.5) });
 
     const year = await report(`academic_year_id=${y2026}`);
@@ -359,7 +361,7 @@ describe("income and expenditure report", () => {
     await spend("2026-02-01", "Rent", 40_000);
     await ok("PATCH", `/expense-categories/${cat.Rent}`, { name: "Rent and rates", archived: true });
     try {
-      expect((await report(`term_id=${t1}`)).expenses.find((e: Json) => e.category_id === cat.Rent)).toEqual({ category_id: cat.Rent, category_name: "Rent and rates", archived: true, count: 1, amount_minor: ksh(40_000) });
+      expect((await report(`term_id=${t1}`)).expenses.find((e: Json) => e.category_id === cat.Rent)).toEqual({ category_id: cat.Rent, category_name: "Rent and rates", archived: true, count: 1, amount_minor: ksh(40_000), budget_minor: null });
       expect((await report(`term_id=${t2}`)).expenses.some((e: Json) => e.category_id === cat.Rent)).toBe(false);
     } finally {
       await ok("PATCH", `/expense-categories/${cat.Rent}`, { name: "Rent", archived: false });
@@ -446,5 +448,169 @@ describe("income and expenditure report", () => {
     await report(`term_id=${t1}`);
     await ok("GET", "/periods");
     expect(await all()).toBe(before);
+  });
+
+  // ------------------------------------------------------------------------------------------------ the budget (migration 214)
+  const budget = async (year: string, who = "admin") => {
+    const body = await ok("GET", `/expense-budget?academic_year_id=${year}`, undefined, 200, who);
+    conforms("/expense-budget", body);
+    return body.expense_budget as Json;
+  };
+  const setBudget = async (year: string, amounts: Record<string, number | null>, who = "admin", status = 200) =>
+    (await ok("PUT", "/expense-budget", { academic_year_id: year, amounts: Object.entries(amounts).map(([name, amount]) => ({ category_id: cat[name], amount_minor: amount === null ? null : ksh(amount) })) }, status, who)).expense_budget as Json;
+  /** The categories with a budget, by name. */
+  const budgets = (b: Json, key = "categories") => Object.fromEntries((b[key] as Json[]).filter((c) => c.budget_minor !== null).map((c) => [c.category_name, c.budget_minor]));
+  const changes = async () => (await owner<{ detail: Json }>(`SELECT detail FROM security_audit_events WHERE tenant_id = $1 AND event_type = 'finance.expense_budget.changed' ORDER BY occurred_at, id`, [A()])).map((r) => r.detail);
+
+  it("the budget is read and set by administrators and holders of the Fees area, and refused to everyone else", async () => {
+    const body = { academic_year_id: y2026, amounts: [{ category_id: cat.Food, amount_minor: ksh(100) }] };
+    for (const who of ["teacher", "office", "driver", "parent", "student", "orgAdmin", "adminB"]) {
+      expect((await api("GET", `/finance/expense-budget?academic_year_id=${y2026}`, undefined, who)).statusCode, `${who} reads`).toBe(403);
+      expect((await api("PUT", "/finance/expense-budget", body, who)).statusCode, `${who} sets`).toBe(403);
+    }
+    expect((await api("GET", `/finance/expense-budget?academic_year_id=${y2026}`, undefined, "nobody")).statusCode).toBe(401);
+    expect((await api("PUT", "/finance/expense-budget", body, "nobody")).statusCode).toBe(401);
+    expect(await budget(y2026)).toMatchObject({ total_budget_minor: null, changed_at: null, changed_by_name: null });
+    await setBudget(y2026, { Food: 90_000 }, "bursar");
+    expect(await budget(y2026, "bursar")).toMatchObject({ total_budget_minor: ksh(90_000), changed_by_name: "The bursar" });
+
+    // reading alone sets nothing
+    await owner(`INSERT INTO role_permissions (role, permission_code) VALUES ('driver', 'resource.expense.read')`);
+    try {
+      expect((await api("GET", `/finance/expense-budget?academic_year_id=${y2026}`, undefined, "driver")).statusCode).toBe(200);
+      expect((await api("PUT", "/finance/expense-budget", body, "driver")).statusCode).toBe(403);
+    } finally {
+      await owner(`DELETE FROM role_permissions WHERE role = 'driver' AND permission_code = 'resource.expense.read'`);
+    }
+    expect(budgets(await budget(y2026))).toEqual({ Food: ksh(90_000) });
+  });
+
+  it("sets, changes and takes away one amount for a category in a year, and leaves the others as they are", async () => {
+    const first = await setBudget(y2026, { Food: 120_000, Rent: 0, Salaries: 600_000.5 });
+    expect(first).toMatchObject({ academic_year_id: y2026, academic_year_label: "2026", from: "2026-01-01", to: "2026-12-31", total_budget_minor: ksh(720_000.5), total_spent_minor: 0, changed_by_name: "Admin A" });
+    expect(budgets(first)).toEqual({ Salaries: ksh(600_000.5), Food: ksh(120_000), Rent: 0 });
+    // every category in use is there, in the school's order, with or without a budget
+    expect(first.categories.map((c: Json) => c.category_name)).toEqual((await ok("GET", "/expense-categories?archived=false")).expense_categories.map((c: Json) => c.name));
+
+    // another person changes one of them, for this year only
+    const second = await setBudget(y2026, { Food: 130_000 }, "bursar");
+    expect(budgets(second)).toEqual({ Salaries: ksh(600_000.5), Food: ksh(130_000), Rent: 0 });
+    expect(second.changed_by_name).toBe("The bursar");
+    expect(second).toEqual(await budget(y2026));
+    expect(budgets(await budget(y2025))).toEqual({});
+
+    // taken away: no budget, which is not a budget of nothing; it can be set again
+    expect(budgets(await setBudget(y2026, { Food: null, Salaries: null }))).toEqual({ Rent: 0 });
+    expect((await budget(y2026)).total_budget_minor).toBe(0);
+    const none = await setBudget(y2026, { Rent: null }, "bursar");
+    expect(none).toMatchObject({ total_budget_minor: null, changed_by_name: "The bursar" });
+    expect(budgets(await setBudget(y2026, { Food: 5 }))).toEqual({ Food: ksh(5) });
+  });
+
+  it("writes in the audit log what each amount was and became, and nothing when nothing changed", async () => {
+    const before = (await changes()).length;
+    await setBudget(y2026, { Food: 100, Rent: null });
+    const at = (await budget(y2026)).changed_at;
+    await setBudget(y2026, { Food: 100, Rent: null }, "bursar"); // the same again
+    expect((await budget(y2026)).changed_at).toBe(at);
+    await setBudget(y2026, { Food: 250, Rent: 40 });
+    expect((await changes()).slice(before)).toEqual([
+      { academicYearId: y2026, changed: [{ categoryId: cat.Food, from: null, to: ksh(100) }] },
+      { academicYearId: y2026, changed: [{ categoryId: cat.Food, from: ksh(100), to: ksh(250) }, { categoryId: cat.Rent, from: null, to: ksh(40) }] },
+    ]);
+  });
+
+  it("stands beside what was spent in the year, which is what the report's year view says", async () => {
+    await setBudget(y2026, { Food: 1_000, Repairs: 500 });
+    await setBudget(y2025, { Food: 77 });
+    await spend("2026-01-01", "Food", 700);
+    await spend("2026-04-15", "Food", 400); // in the April holiday: over the budget, and nothing stops it
+    await spend("2026-08-20", "Rent", 9_000);
+    await spend("2025-12-31", "Food", 5); // the last day of the year before
+    const wrong = await spend("2026-02-01", "Repairs", 300);
+    await ok("POST", `/expenses/${wrong.id}/void`, { reason: "Recorded twice" });
+
+    const b = await budget(y2026);
+    expect(b).toMatchObject({ total_budget_minor: ksh(1_500), total_spent_minor: ksh(10_100) });
+    expect((b.categories as Json[]).filter((c) => c.count > 0 || c.budget_minor !== null).map((c) => [c.category_name, c.budget_minor, c.count, c.amount_minor])).toEqual([
+      ["Food", ksh(1_000), 2, ksh(1_100)],
+      ["Repairs", ksh(500), 0, 0],
+      ["Rent", null, 1, ksh(9_000)],
+    ]);
+    expect(await budget(y2025)).toMatchObject({ total_budget_minor: ksh(77), total_spent_minor: ksh(5) });
+    const year = await report(`academic_year_id=${y2026}`);
+    expect(year.expenses).toEqual(b.categories);
+    expect(year).toMatchObject({ total_budget_minor: ksh(1_500), total_spent_minor: ksh(10_100) });
+
+    // a term has no budget, and neither have chosen days, even those of the whole year
+    for (const query of [`term_id=${t1}`, "from=2026-01-01&to=2026-12-31"]) {
+      const r = await report(query);
+      expect(r.total_budget_minor, query).toBeNull();
+      expect(budgets(r, "expenses"), query).toEqual({});
+    }
+  });
+
+  it("an archived category keeps its budget, and is listed for it", async () => {
+    await setBudget(y2026, { Rent: 40_000 });
+    await ok("PATCH", `/expense-categories/${cat.Rent}`, { archived: true });
+    try {
+      expect((await budget(y2026)).categories.find((c: Json) => c.category_id === cat.Rent)).toMatchObject({ archived: true, budget_minor: ksh(40_000), count: 0 });
+      expect((await report(`academic_year_id=${y2026}`)).expenses.some((e: Json) => e.category_id === cat.Rent)).toBe(true);
+      expect((await report(`term_id=${t1}`)).expenses.some((e: Json) => e.category_id === cat.Rent)).toBe(false);
+      expect((await setBudget(y2026, { Rent: null })).categories.some((c: Json) => c.category_id === cat.Rent)).toBe(false);
+    } finally {
+      await ok("PATCH", `/expense-categories/${cat.Rent}`, { archived: false });
+    }
+  });
+
+  it("takes only this school's years and categories, each category once, and amounts from nothing to an expense's own limit", async () => {
+    const theirs = (await owner<{ id: string }>(`SELECT id FROM finance_expense_categories WHERE tenant_id = $1 AND name = 'Food'`, [ids.tenantB]))[0]!.id;
+    const theirYear = (await owner<{ id: string }>(`INSERT INTO academic_years (tenant_id, label, starts_on, ends_on) VALUES ($1, '2031', '2031-01-01', '2031-12-31') RETURNING id`, [ids.tenantB]))[0]!.id;
+    const food = (amount_minor: unknown) => ({ category_id: cat.Food, amount_minor });
+    const refused: Array<[unknown, number, string]> = [
+      [{ academic_year_id: y2026, amounts: [food(ksh(1)), { category_id: theirs, amount_minor: ksh(1) }] }, 404, "Expense category not found"],
+      [{ academic_year_id: y2026, amounts: [food(ksh(1)), { category_id: randomUUID(), amount_minor: null }] }, 404, "Expense category not found"],
+      [{ academic_year_id: theirYear, amounts: [food(ksh(1))] }, 404, "year not found"],
+      [{ academic_year_id: y2026, amounts: [food(ksh(1)), food(ksh(2))] }, 400, "once"],
+      [{ academic_year_id: y2026, amounts: [food(-1)] }, 400, ""],
+      [{ academic_year_id: y2026, amounts: [food(1.5)] }, 400, ""],
+      [{ academic_year_id: y2026, amounts: [food(100_000_000_001)] }, 400, ""],
+      [{ academic_year_id: y2026, amounts: [food("100")] }, 400, ""],
+      [{ academic_year_id: y2026, amounts: [{ category_id: cat.Food }] }, 400, ""],
+      [{ academic_year_id: y2026, amounts: [] }, 400, ""],
+      [{ academic_year_id: y2026, amounts: Array.from({ length: 201 }, () => ({ category_id: randomUUID(), amount_minor: 1 })) }, 400, ""],
+      [{ amounts: [food(ksh(1))] }, 400, ""],
+      [{ academic_year_id: y2026, amounts: [food(ksh(1))], note: "x" }, 400, ""],
+    ];
+    for (const [body, status, says] of refused) {
+      const res = await api("PUT", "/finance/expense-budget", body);
+      expect(res.statusCode, JSON.stringify(body).slice(0, 200)).toBe(status);
+      expect(res.json().error.message.toLowerCase()).toContain(says.toLowerCase());
+    }
+    for (const [query, status] of [["", 400], ["academic_year_id=2026", 400], [`academic_year_id=${theirYear}`, 404], [`academic_year_id=${randomUUID()}`, 404]] as const) {
+      expect((await api("GET", `/finance/expense-budget?${query}`)).statusCode, query).toBe(status);
+    }
+    // none of it was kept, and the most that may be planned is
+    expect(await budget(y2026)).toMatchObject({ total_budget_minor: null, changed_at: null });
+    expect(budgets(await setBudget(y2026, { Food: 1_000_000_000 }))).toEqual({ Food: 100_000_000_000 });
+    await owner(`DELETE FROM academic_years WHERE id = $1`, [theirYear]);
+  });
+
+  it("people who set the same amounts at the same moment take turns: one of them is kept whole, and the log says what each one replaced", async () => {
+    const before = (await changes()).length;
+    const six = [1, 2, 3, 4, 5, 6];
+    // every other one names the two categories the other way round: without turns, two of them could wait for each other for ever
+    const amounts = (n: number) => [{ category_id: cat.Food, amount_minor: ksh(n) }, { category_id: cat.Rent, amount_minor: ksh(10 * n) }];
+    const all = await Promise.all(six.map((n) => api("PUT", "/finance/expense-budget", { academic_year_id: y2026, amounts: n % 2 ? amounts(n) : amounts(n).reverse() })));
+    expect(all.map((r) => r.statusCode)).toEqual(six.map(() => 200));
+    expect(await owner(`SELECT count(*)::int AS n FROM finance_expense_budgets WHERE tenant_id = $1`, [A()])).toEqual([{ n: 2 }]);
+    const kept = budgets(await budget(y2026));
+    expect(kept.Rent).toBe(10 * kept.Food);
+
+    // each change starts from the amount another one left, the first from none; only the last one's amount was replaced by nobody
+    const made = (await changes()).slice(before).map((d) => (d.changed as Json[]).find((c) => c.categoryId === cat.Food)!);
+    expect(made).toHaveLength(six.length);
+    expect(new Set(made.map((c) => c.from)).size).toBe(six.length);
+    expect(made.map((c) => c.to).filter((to) => !made.some((c) => c.from === to))).toEqual([kept.Food]);
   });
 });
