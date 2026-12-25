@@ -531,6 +531,10 @@ const EXPECTED: Record<string, { secdef: boolean; grantees: string[]; why: strin
   "finance_uniform_sales_guard()": { secdef: false, grantees: [], why: "trigger; a sale needs its own live charge on the same invoice for the same amount; only the void columns change, once, after the charge is voided" },
   // Migration 191 (uniform orders). Invoker trigger: RLS applies.
   "finance_uniform_orders_guard()": { secdef: false, grantees: [], why: "trigger; an order never moves; only a waiting order changes (quantity, billed with its sale, cancelled); a billed order names a sale of the same learner and item" },
+  // Migration 213 (expenses and other income). Two invoker triggers: RLS applies. One definer: the ready-made categories of a new school, whose creator is not in its tenant context.
+  "finance_expense_categories_guard()": { secdef: false, grantees: [], why: "trigger; an expense category cannot move to another school; stamps updated_at" },
+  "finance_money_entries_guard()": { secdef: false, grantees: [], why: "trigger on finance_expenses and finance_other_income; who recorded an entry never changes; a cancelled entry is final and cancelling changes nothing else; a correction names who made it and is stamped" },
+  "finance_expense_categories_seed()": { secdef: true, grantees: [], why: "trigger on tenant creation; gives the school the ready-made list of expense categories" },
   // Migration 185 (activity fees). Invoker triggers: RLS applies.
   "activity_members_one_per_fee()": { secdef: false, grantees: [], why: "trigger; a learner joins at most one activity of a given fee (23514), under a per-fee advisory lock" },
   "activities_fee_guard()": { secdef: false, grantees: [], why: "trigger; an activity links only to an activity fee of its school, and not when a member is already in another activity of that fee" },
@@ -897,7 +901,8 @@ describe("Stage D: SECURITY DEFINER and function inventory (live catalogue)", ()
     // Migration 029 adds class_memberships_integrity_guard. Later attendance triggers are invokers.
     // Migration 110 adds learner_accounts_on_membership_archive (school_memberships).
     // Migration 122 adds platform_subscription_seed (tenants). Migration 199 adds sms_settings_seed (tenants).
-    expect(r.rows.length).toBe(20);
+    // Migration 213 adds finance_expense_categories_seed (tenants).
+    expect(r.rows.length).toBe(21);
     for (const row of r.rows) expect(row.fn_owner, row.fn).toBe(row.table_owner);
   });
 

@@ -9929,6 +9929,178 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/expense-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the expense categories
+         * @description What the school files its spending under, in its own order (`sort_order`, then name). Every school starts with the same ready-made list and may rename it, add to it and archive from it. `archived=false` lists only the categories that take new expenses, `archived=true` only the archived ones; omitted: all of them. Not paged (a school has at most 200, counting archived ones). Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage the categories (school administrators and holders of the Fees admin area).
+         */
+        get: operations["financeListExpenseCategories"];
+        put?: never;
+        /**
+         * Add an expense category
+         * @description A name of 1-60 characters. One category per name, ignoring case and repeated spaces: 409 when the name is taken, by an archived category too (restore that one instead), or when the school already has 200. Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage the categories (school administrators and holders of the Fees admin area).
+         */
+        post: operations["financeCreateExpenseCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/expense-categories/{categoryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename, reorder, archive or restore an expense category
+         * @description Any field. A new name shows on the expenses already under the category too. `archived: true` takes the category off the list for new expenses, `archived: false` puts it back; the expenses already under it keep it, and it is never deleted. 409: the name is taken. Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage the categories (school administrators and holders of the Fees admin area).
+         */
+        patch: operations["financePatchExpenseCategory"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/expenses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List expenses
+         * @description What the school has paid out. Newest day first, then the latest recorded. `totals` is what everything the filters match comes to, not only this page: `count` and `amount_minor` cover live entries, cancelled ones are only counted, in `voided_count`. Each entry says who recorded it, who last corrected it and who cancelled it. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage the categories (school administrators and holders of the Fees admin area).
+         */
+        get: operations["financeListExpenses"];
+        put?: never;
+        /**
+         * Record an expense
+         * @description Money the school has paid out, on the day it was paid: that day may not be in the future (by the school's own calendar) nor before 2000-01-01. The reference and the note may be left out. 404: the category does not exist. 409: it is archived. An `Idempotency-Key` makes a repeated request answer the same expense instead of recording it twice. Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage the categories (school administrators and holders of the Fees admin area).
+         */
+        post: operations["financeRecordExpense"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/expenses/{expenseId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Correct an expense
+         * @description Any field; the fields left out stay as they are, and `null` empties the reference or the note. The answer names who corrected it and when (`edited_by_name`, `edited_at`); a request that changes nothing corrects nothing. An expense under an archived category may be corrected, but not moved into one (409). 409 too: the expense was cancelled. Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage the categories (school administrators and holders of the Fees admin area).
+         */
+        patch: operations["financePatchExpense"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/expenses/{expenseId}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an expense
+         * @description For an expense recorded by mistake, with a reason of 3-300 characters. Final: it leaves every total and stays in the list with its reason and who cancelled it. 409: it is already cancelled. Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage the categories (school administrators and holders of the Fees admin area).
+         */
+        post: operations["financeVoidExpense"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/other-income": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List other income
+         * @description What the school received that is not a fee payment: a grant, a donation, hall hire. Newest day first, then the latest recorded. `totals` is what everything the filters match comes to, not only this page: `count` and `amount_minor` cover live entries, cancelled ones are only counted, in `voided_count`. Each entry says who recorded it, who last corrected it and who cancelled it. Paged (FIG-1621): `limit` 1-200 (default 50), opaque `cursor` from `page.next_cursor`, fixed sort (`sort` is refused). Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage the categories (school administrators and holders of the Fees admin area).
+         */
+        get: operations["financeListOtherIncome"];
+        put?: never;
+        /**
+         * Record other income
+         * @description Money received that is not a fee payment (a fee payment is recorded on the learner's invoice), on the day it was received: that day may not be in the future (by the school's own calendar) nor before 2000-01-01. The reference and the note may be left out. An `Idempotency-Key` makes a repeated request answer the same entry instead of recording it twice. Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage the categories (school administrators and holders of the Fees admin area).
+         */
+        post: operations["financeRecordOtherIncome"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/other-income/{incomeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Correct an other-income entry
+         * @description Any field; the fields left out stay as they are, and `null` empties the reference or the note. The answer names who corrected it and when (`edited_by_name`, `edited_at`); a request that changes nothing corrects nothing. 409: the entry was cancelled. Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage the categories (school administrators and holders of the Fees admin area).
+         */
+        patch: operations["financePatchOtherIncome"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/other-income/{incomeId}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an other-income entry
+         * @description For an entry recorded by mistake, with a reason of 3-300 characters. Final: it leaves every total and stays in the list with its reason and who cancelled it. 409: it is already cancelled. Permissions: `resource.expense.read` to read, `resource.expense.write` to record, correct and cancel entries and to manage the categories (school administrators and holders of the Fees admin area).
+         */
+        post: operations["financeVoidOtherIncome"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/learners/nemis-export": {
         parameters: {
             query?: never;
@@ -16998,6 +17170,155 @@ export interface components {
                 uniform_item_id: string;
                 quantity: number;
             }[];
+        };
+        FinanceExpenseCategory: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Lower comes first; equal ones go by name. The ready-made list is 10, 20 and so on with `Other` at 1000, and a category the school adds is 500. */
+            sort_order: number;
+            /**
+             * Format: date-time
+             * @description Set while the category is archived: it takes no new expense, and the expenses already under it keep it.
+             */
+            archived_at: string | null;
+        };
+        /** @description What a whole filtered list comes to, not only the page. */
+        FinanceEntryTotals: {
+            /** @description Live entries the filters match. */
+            count: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. What those live entries come to. */
+            amount_minor: number;
+            /** @description Cancelled entries the filters match. They are not in `count` or `amount_minor`. */
+            voided_count: number;
+        };
+        FinanceExpense: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date
+             * @description The day the money was paid.
+             */
+            spent_on: string;
+            /** Format: uuid */
+            category_id: string;
+            /** @description The category's name now. */
+            category_name: string;
+            /** @description Who was paid. */
+            payee: string;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. More than 0; cents are allowed. */
+            amount_minor: number;
+            /** @enum {string} */
+            method: "mpesa" | "bank" | "cash" | "cheque";
+            /** @description The M-Pesa code, cheque number or bank reference, when one was given. */
+            reference: string | null;
+            note: string | null;
+            /**
+             * Format: date-time
+             * @description When the entry was recorded, which may be later than the day the money moved.
+             */
+            created_at: string;
+            /** @description Who recorded the entry: their name on the staff list, else on their account. */
+            recorded_by_name: string | null;
+            /**
+             * Format: date-time
+             * @description When the entry was last corrected, or null when it never was.
+             */
+            edited_at: string | null;
+            edited_by_name: string | null;
+            /**
+             * Format: date-time
+             * @description When the entry was cancelled, or null. A cancelled entry is in no total.
+             */
+            voided_at: string | null;
+            voided_by_name: string | null;
+            void_reason: string | null;
+        };
+        FinanceOtherIncome: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date
+             * @description The day the money was received.
+             */
+            received_on: string;
+            /** @description Where the money came from. */
+            source: string;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. More than 0; cents are allowed. */
+            amount_minor: number;
+            /** @enum {string} */
+            method: "mpesa" | "bank" | "cash" | "cheque";
+            /** @description The M-Pesa code, cheque number or bank reference, when one was given. */
+            reference: string | null;
+            note: string | null;
+            /**
+             * Format: date-time
+             * @description When the entry was recorded, which may be later than the day the money moved.
+             */
+            created_at: string;
+            /** @description Who recorded the entry: their name on the staff list, else on their account. */
+            recorded_by_name: string | null;
+            /**
+             * Format: date-time
+             * @description When the entry was last corrected, or null when it never was.
+             */
+            edited_at: string | null;
+            edited_by_name: string | null;
+            /**
+             * Format: date-time
+             * @description When the entry was cancelled, or null. A cancelled entry is in no total.
+             */
+            voided_at: string | null;
+            voided_by_name: string | null;
+            void_reason: string | null;
+        };
+        FinanceCreateExpenseCategoryRequest: {
+            name: string;
+        };
+        FinancePatchExpenseCategoryRequest: {
+            name?: string;
+            sort_order?: number;
+            archived?: boolean;
+        };
+        FinanceRecordExpenseRequest: {
+            spent_on: string;
+            /** Format: uuid */
+            category_id: string;
+            amount_minor: number;
+            payee: string;
+            /** @enum {string} */
+            method: "mpesa" | "bank" | "cash" | "cheque";
+            reference?: string | null;
+            note?: string | null;
+        };
+        FinancePatchExpenseRequest: {
+            spent_on?: string;
+            /** Format: uuid */
+            category_id?: string;
+            amount_minor?: number;
+            payee?: string;
+            /** @enum {string} */
+            method?: "mpesa" | "bank" | "cash" | "cheque";
+            reference?: string | null;
+            note?: string | null;
+        };
+        FinanceRecordOtherIncomeRequest: {
+            received_on: string;
+            source: string;
+            amount_minor: number;
+            /** @enum {string} */
+            method: "mpesa" | "bank" | "cash" | "cheque";
+            reference?: string | null;
+            note?: string | null;
+        };
+        FinancePatchOtherIncomeRequest: {
+            received_on?: string;
+            source?: string;
+            amount_minor?: number;
+            /** @enum {string} */
+            method?: "mpesa" | "bank" | "cash" | "cheque";
+            reference?: string | null;
+            note?: string | null;
         };
         NemisLearnerRow: {
             /** Format: uuid */
@@ -41370,6 +41691,431 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    financeListExpenseCategories: {
+        parameters: {
+            query?: {
+                archived?: boolean;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        expense_categories: components["schemas"]["FinanceExpenseCategory"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financeCreateExpenseCategory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceCreateExpenseCategoryRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        expense_category: components["schemas"]["FinanceExpenseCategory"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financePatchExpenseCategory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                categoryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinancePatchExpenseCategoryRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        expense_category: components["schemas"]["FinanceExpenseCategory"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeListExpenses: {
+        parameters: {
+            query?: {
+                /** @description First day (YYYY-MM-DD), inclusive. */
+                from?: string;
+                /** @description Last day (YYYY-MM-DD), inclusive. */
+                to?: string;
+                method?: "mpesa" | "bank" | "cash" | "cheque";
+                /** @description Text to look for in who was paid, the reference and the note, ignoring case. Literal text: no wildcards. */
+                q?: string;
+                /** @description `true`: only cancelled entries. `false`: only live ones. Omitted: both. */
+                voided?: boolean;
+                category_id?: string;
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        expenses: components["schemas"]["FinanceExpense"][];
+                        totals: components["schemas"]["FinanceEntryTotals"];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financeRecordExpense: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceRecordExpenseRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        expense: components["schemas"]["FinanceExpense"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    financePatchExpense: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinancePatchExpenseRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        expense: components["schemas"]["FinanceExpense"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeVoidExpense: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        expense: components["schemas"]["FinanceExpense"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeListOtherIncome: {
+        parameters: {
+            query?: {
+                /** @description First day (YYYY-MM-DD), inclusive. */
+                from?: string;
+                /** @description Last day (YYYY-MM-DD), inclusive. */
+                to?: string;
+                method?: "mpesa" | "bank" | "cash" | "cheque";
+                /** @description Text to look for in where the money came from, the reference and the note, ignoring case. Literal text: no wildcards. */
+                q?: string;
+                /** @description `true`: only cancelled entries. `false`: only live ones. Omitted: both. */
+                voided?: boolean;
+                /** @description Page size (FIG-1621). Default 50, maximum 200. Decimal integers only; values above 200, `0x10`, `1e2` and non-integers are `400 validation_error`. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque SQL keyset cursor v2 from a previous `page.next_cursor`. Keys are PostgreSQL text (timestamps preserve microseconds). Bound to sort, filter and tenant/org scope fingerprint. Wrong version, wrong key types, reuse across tenants/filters/sorts, truncation or tampering → `400 validation_error`. Cursors carry no privilege. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description Not supported on this endpoint. Only the documented fixed sort is used. Any other value is `400 validation_error` (never silently ignored). */
+                sort?: components["parameters"]["PageSortUnsupported"];
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        other_income: components["schemas"]["FinanceOtherIncome"][];
+                        totals: components["schemas"]["FinanceEntryTotals"];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financeRecordOtherIncome: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+                /** @description Optional (FIG-1623). 8-128 characters from `A-Z a-z 0-9 . _ : -`. Within 24 hours, for the same school, caller and key: the same request again returns the ORIGINAL status with the resource re-read by reference (so it reflects the resource's current state; header `Idempotent-Replayed: true`) and causes no second effect or audit event; a different request with the same key is `422 idempotency_key_reused`. Concurrent duplicates produce one effect. A caller who is not (or no longer) authorised is refused as usual: a key never grants access. Guarantee: at most one committed effect per (school, caller, key) in the window; not exactly-once across client, network or process failures. Header-less requests are unchanged. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceRecordOtherIncomeRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        other_income_entry: components["schemas"]["FinanceOtherIncome"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["IdempotencyKeyReused"];
+        };
+    };
+    financePatchOtherIncome: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                incomeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinancePatchOtherIncomeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        other_income_entry: components["schemas"]["FinanceOtherIncome"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    financeVoidOtherIncome: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+                incomeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        other_income_entry: components["schemas"]["FinanceOtherIncome"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listLearnersNemisExport: {

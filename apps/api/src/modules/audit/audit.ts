@@ -150,6 +150,18 @@ export type SecurityEventType =
   | "finance.uniform.sale_voided"
   | "finance.uniform.orders_changed"
   | "finance.uniform.order_cancelled"
+  // Expenses and other income (docs/EXPENSES.md, migration 213). Detail: ids, the day, the amount, the method and which fields a correction
+  // changed; never who was paid, where the money came from, a reference, a note or a cancellation reason (they may name a person).
+  | "finance.expense.recorded"
+  | "finance.expense.updated"
+  | "finance.expense.voided"
+  | "finance.other_income.recorded"
+  | "finance.other_income.updated"
+  | "finance.other_income.voided"
+  | "finance.expense_category.created"
+  | "finance.expense_category.updated"
+  | "finance.expense_category.archived"
+  | "finance.expense_category.restored"
   | "finance.payment.recorded"
   | "finance.payment.overpaid" // historical: before the overpayment policy a payment could credit beyond the total
   | "finance.payment.unapplied"
