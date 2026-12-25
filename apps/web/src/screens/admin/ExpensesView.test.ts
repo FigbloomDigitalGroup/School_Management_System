@@ -15,7 +15,7 @@ const RENT = "30000002-1111-4111-8111-111111111111";
 const category = (id: string, name: string, archived = false): ApiExpenseCategory => ({ id, name, sort_order: 10, archived_at: archived ? "2026-12-01T00:00:00Z" : null });
 const expense = (o: Partial<ApiExpense> = {}): ApiExpense => ({
   id: "e1", spent_on: "2026-12-12", category_id: FOOD, category_name: "Food", payee: "Kimathi Stores", amount_minor: 125_050, method: "mpesa", reference: "SLC1ABC234", note: "Two bags of rice",
-  created_at: "2026-12-12T09:05:00Z", recorded_by_name: "Grace Wanjiku", edited_at: null, edited_by_name: null, voided_at: null, voided_by_name: null, void_reason: null, ...o,
+  created_at: "2026-12-12T09:05:00Z", recorded_by_name: "Grace Wanjiku", edited_at: null, edited_by_name: null, voided_at: null, voided_by_name: null, void_reason: null, receipts: [], ...o,
 });
 const income = (o: Partial<ApiOtherIncome> = {}): ApiOtherIncome => ({
   id: "i1", received_on: "2026-12-10", source: "Rotary Club", amount_minor: 5_000_000, method: "bank", reference: null, note: null,

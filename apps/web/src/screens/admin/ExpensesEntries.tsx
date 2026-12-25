@@ -1,12 +1,12 @@
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  MONEY_ENTRIES_PER_PAGE, MONEY_ENTRY_LIMITS, apiCancelExpense, apiCancelOtherIncome, apiExpensesPage, apiListExpenseCategories, apiOtherIncomePage,
-  apiRecordExpense, apiRecordOtherIncome, apiUpdateExpense, apiUpdateOtherIncome, cancelReasonProblem, formatMoney, newIdempotencyKey, today as schoolToday, userMessage,
-  type ApiEntryMethod, type ApiExpenseCategory, type ExpenseFilter, type ExpenseInput, type MoneyEntriesPage, type OtherIncomeInput,
+  MONEY_ENTRIES_PER_PAGE, MONEY_ENTRY_LIMITS, apiAddExpenseReceipt, apiCancelExpense, apiCancelOtherIncome, apiExpensesPage, apiListExpenseCategories, apiOtherIncomePage,
+  apiRecordExpense, apiRecordOtherIncome, apiRemoveExpenseReceipt, apiUpdateExpense, apiUpdateOtherIncome, cancelReasonProblem, formatMoney, newIdempotencyKey, today as schoolToday,
+  userMessage, type ApiEntryMethod, type ApiExpenseCategory, type ApiExpenseReceipt, type ExpenseFilter, type ExpenseInput, type MoneyEntriesPage, type OtherIncomeInput,
 } from "@figbloom/shared";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { promptDialog } from "../../components/ui/Confirm";
+import { confirmDialog, promptDialog } from "../../components/ui/Confirm";
 import { DataTable, type Column } from "../../components/ui/DataTable";
 import { SelectField, TextArea, TextField } from "../../components/ui/Field";
 import { Modal } from "../../components/ui/Modal";
@@ -17,6 +17,8 @@ import { StatCard } from "../../components/ui/StatCard";
 import { useToast } from "../../components/ui/Toast";
 import { invalidate, useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
+import { ExpenseReceipts } from "./ExpenseReceipts";
+import { notSentWords, receiptCount, receiptType, removeQuestion, sendReceipts } from "./ExpenseReceiptsView";
 import {
   METHODS, NO_FILTERS, PERIODS, WORDS, amountLabel, apiFilterOf, cancelQuestion, cancelledNote, categoryChoices, categoryFilterChoices, categoryHint, datesProblem,
   emptyEntryForm, entryChange, entryOfExpense, entryOfIncome, entryWords, expensesKey, formForNext, formFromEntry, historyLines, isFiltered, isInFilter, methodName, pageWords,
@@ -198,6 +200,7 @@ function columnsOf(kind: EntryKind, money: (cents: number) => string): Column<Mo
           {/* on a phone the table scrolls sideways: the figure and what it was for are read here without scrolling */}
           <div className={`mt-0.5 text-[12px] sm:hidden ${e.cancelledAt ? DIM : "text-ink-muted"}`}>{money(e.amountCents)}{e.categoryName ? ` · ${e.categoryName}` : ""}</div>
           {e.note && <div className="mt-0.5 text-[12px] leading-snug text-ink-muted">{e.note}</div>}
+          {e.receipts.length > 0 && <div className="mt-0.5 text-[12px] text-ink-faint">{receiptCount(e.receipts.length)}</div>}
           {e.cancelledAt && <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-ink-muted"><Badge>Cancelled</Badge>{e.cancelReason}</div>}
         </div>
       ),
@@ -279,9 +282,18 @@ function EntryFilters({ kind, filters, categories, onChange, onClear }: {
 
 // ---------------------------------------------------------------- one entry
 
+/** The boxes of the form by the field they fill, in the order they are read. */
+const BOX: Readonly<Record<keyof EntryForm, string>> = {
+  day: "entry-day", categoryId: "entry-category", amount: "entry-amount", party: "entry-party", method: "entry-method", reference: "entry-reference", note: "entry-note",
+};
+const goTo = (field: keyof EntryForm | undefined) => { if (field) document.getElementById(BOX[field])?.focus(); };
+
 /**
  * The window of one entry: the form to record a new one, or to correct one, with its history under it and the way to cancel it. A cancelled entry
  * is final, so its window only shows it. What is checked here is what the API checks as well; its refusal is shown in the window.
+ *
+ * An expense also takes photos and PDFs of its receipt. A file chosen waits with the form and goes up once the expense is saved, so an expense never
+ * depends on its receipts: when one does not go up the expense is in all the same, and the window stays open as that expense's window to send it again.
  */
 export function EntryWindow({ kind, entry, tenantId, country, timeZone, today, categories, categoriesError, onRetryCategories, onClose, onChanged, onRecorded }: {
   kind: EntryKind;
@@ -304,11 +316,21 @@ export function EntryWindow({ kind, entry, tenantId, country, timeZone, today, c
 }) {
   const words = WORDS[kind];
   const money = (cents: number) => formatMoney(cents, country);
+  // The expense as this window saved it, while it stays open for a receipt that did not go up. Saving again then corrects that expense: it is never
+  // recorded a second time.
+  const [saved, setSaved] = useState<MoneyEntry | null>(null);
+  const current = saved ?? entry;
   const [form, setForm] = useState<EntryForm>(() => (entry ? formFromEntry(entry) : emptyEntryForm(today)));
   const [errors, setErrors] = useState<EntryFormErrors>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"save" | "cancel" | null>(null);
+  const [busy, setBusy] = useState<"save" | "cancel" | "receipt" | null>(null);
+  // the receipts the expense has, the files that wait to be sent, and which one is on its way
+  const [kept, setKept] = useState<readonly ApiExpenseReceipt[]>(entry?.receipts ?? []);
+  const [waiting, setWaiting] = useState<readonly File[]>([]);
+  const [going, setGoing] = useState<{ nth: number; of: number } | null>(null);
+  const stopper = useRef<AbortController | null>(null);
+  const failureLine = useRef<HTMLParagraphElement>(null);
   // set at once, before the next render, so a second click on the same frame cannot send a second request
   const sending = useRef(false);
   // One key until the API says the entry is in. If the answer to a first try was lost, trying again gives the same entry instead of a second one,
@@ -316,92 +338,133 @@ export function EntryWindow({ kind, entry, tenantId, country, timeZone, today, c
   const key = useRef(newIdempotencyKey());
   const change = (patch: Partial<EntryForm>) => { setForm((f) => ({ ...f, ...patch })); setNotice(null); };
 
+  // what went wrong is said at the top of the window, which may be out of sight from the receipts at its end
+  useEffect(() => { if (failure) failureLine.current?.scrollIntoView({ block: "nearest" }); }, [failure]);
+  // the next of a pile starts at its amount
+  useEffect(() => { if (notice) goTo("amount"); }, [notice]);
+
+  /** Runs one request of this window, one at a time, and says in it what went wrong. */
+  async function run(what: "save" | "cancel" | "receipt", action: () => Promise<void>) {
+    sending.current = true;
+    setBusy(what);
+    try {
+      await action();
+    } catch (err) {
+      setFailure(userMessage(err));
+    } finally {
+      sending.current = false;
+      setBusy(null);
+    }
+  }
+
+  /** Sends the waiting files to the expense one after the other, and answers which did not go. What went up is not sent again. */
+  async function sendWaiting(expenseId: string) {
+    const stop = new AbortController();
+    stopper.current = stop;
+    const left = await sendReceipts(waiting, async (file, nth) => {
+      setGoing({ nth, of: waiting.length });
+      const receipt = await apiAddExpenseReceipt(expenseId, { name: file.name, type: receiptType(file), blob: file }, { signal: stop.signal }, tenantId);
+      setKept((receipts) => [...receipts, receipt]);
+      setWaiting((files) => files.filter((f) => f !== file));
+    }, () => stop.signal.aborted);
+    setGoing(null);
+    return left;
+  }
+
   async function save(another: boolean) {
     if (sending.current) return;
     const read = readEntryForm(kind, form, today);
     setErrors(read.ok ? {} : read.errors);
     setFailure(null);
     setNotice(null);
-    if (!read.ok) return;
-    const changes = entry ? entryChange(entry, read.content) : null;
-    if (entry && changes === null) { onClose(); return; }
-    sending.current = true;
-    setBusy("save");
-    try {
-      if (entry) {
-        const after = await CALLS[kind].correct(entry.id, changes!, tenantId);
-        onChanged(`${entryWords(kind, after, money)} saved.`);
-        onClose();
+    if (!read.ok) { goTo((Object.keys(BOX) as (keyof EntryForm)[]).find((field) => read.errors[field])); return; }
+    const changes = current ? entryChange(current, read.content) : null;
+    if (current && changes === null && waiting.length === 0) { onClose(); return; }
+    await run("save", async () => {
+      let now = current;
+      if (now === null) {
+        now = await CALLS[kind].record(read.content, key.current, tenantId);
+        key.current = newIdempotencyKey();
+      } else if (changes !== null) {
+        now = await CALLS[kind].correct(now.id, changes, tenantId);
+      }
+      const left = await sendWaiting(now.id);
+      // what went in shows in the list, also when a receipt did not
+      let said = "";
+      if (current === null) said = onRecorded(now);
+      else if (changes !== null || left.length < waiting.length) onChanged(`${entryWords(kind, now, money)} saved.`);
+      if (left.length > 0) {
+        setSaved(now);
+        setFailure(notSentWords(left));
         return;
       }
-      const made = await CALLS[kind].record(read.content, key.current, tenantId);
-      key.current = newIdempotencyKey();
-      const said = onRecorded(made);
       if (!another) { onClose(); return; }
       setForm(formForNext(form));
+      setKept([]);
       setNotice(said);
-      document.getElementById("entry-amount")?.focus();
-    } catch (err) {
-      setFailure(userMessage(err));
-    } finally {
-      sending.current = false;
-      setBusy(null);
-    }
+    });
   }
 
   async function cancelEntry() {
-    if (!entry || sending.current) return;
+    if (!current || sending.current) return;
     setFailure(null);
-    const reason = await promptDialog(cancelQuestion(kind, entry, money));
+    const reason = await promptDialog(cancelQuestion(kind, current, money));
     if (reason === null) return;
     const bad = cancelReasonProblem(reason);
     if (bad) { setFailure(bad); return; }
-    sending.current = true;
-    setBusy("cancel");
-    try {
-      await CALLS[kind].cancel(entry.id, reason, tenantId);
-      onChanged(`${entryWords(kind, entry, money)} cancelled.`);
+    await run("cancel", async () => {
+      await CALLS[kind].cancel(current.id, reason, tenantId);
+      onChanged(`${entryWords(kind, current, money)} cancelled.`);
       onClose();
-    } catch (err) {
-      setFailure(userMessage(err));
-    } finally {
-      sending.current = false;
-      setBusy(null);
-    }
+    });
   }
 
-  if (entry?.cancelledAt) return <CancelledEntryWindow kind={kind} entry={entry} money={money} timeZone={timeZone} onClose={onClose} />;
+  async function removeReceipt(receipt: ApiExpenseReceipt) {
+    if (sending.current) return;
+    setFailure(null);
+    if (!(await confirmDialog(removeQuestion(receipt.file_name)))) return;
+    await run("receipt", async () => {
+      await apiRemoveExpenseReceipt(receipt.id, tenantId);
+      setKept((receipts) => receipts.filter((r) => r.id !== receipt.id));
+      onChanged(`${receipt.file_name} removed.`);
+    });
+  }
+
+  if (entry?.cancelledAt) return <CancelledEntryWindow kind={kind} entry={entry} money={money} tenantId={tenantId} timeZone={timeZone} onClose={onClose} />;
 
   const chosen = categories?.find((c) => c.id === form.categoryId);
-  const choices = categoryChoices(categories ?? [], entry?.categoryId ?? null);
+  const choices = categoryChoices(categories ?? [], current?.categoryId ?? null);
   const noCategories = categories !== null && choices.length === 0;
+  // while receipts go up the window stays: they can be stopped, and what did not go is then still here
+  const close = () => { if (going === null) onClose(); };
 
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={close}
       eyebrow="Expenses"
-      title={entry ? entryWords(kind, entry, money) : words.record}
-      blurb={entry ? "Correct what is wrong and save it. Everyone with access to this page sees who corrected it." : undefined}
+      title={current ? entryWords(kind, current, money) : words.record}
+      blurb={current ? "Correct what is wrong and save it. Everyone with access to this page sees who corrected it." : undefined}
       width={620}
       actions={
         <>
-          {entry && <Button onClick={() => void cancelEntry()} disabled={busy !== null}>{busy === "cancel" ? "Cancelling…" : words.cancel}</Button>}
-          <Button onClick={onClose}>Close</Button>
-          {!entry && <Button onClick={() => void save(true)} disabled={busy !== null}>Record and add another</Button>}
-          <Button type="submit" form="entry-form" variant="accent" disabled={busy !== null}>{busy === "save" ? "Saving…" : entry ? "Save changes" : words.record}</Button>
+          {current && <Button onClick={() => void cancelEntry()} disabled={busy !== null}>{busy === "cancel" ? "Cancelling…" : words.cancel}</Button>}
+          <Button onClick={close} disabled={going !== null}>Close</Button>
+          {!current && <Button onClick={() => void save(true)} disabled={busy !== null}>Record and add another</Button>}
+          <Button type="submit" form="entry-form" variant="accent" disabled={busy !== null}>{busy === "save" ? "Saving…" : current ? "Save changes" : words.record}</Button>
         </>
       }
     >
       <form id="entry-form" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); void save(false); }} className="grid grid-cols-[minmax(0,1fr)] gap-3.5">
-        {failure && <p role="alert" className="rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">{failure}</p>}
+        {failure && <p ref={failureLine} role="alert" className="rounded-lg border border-warn-ink/30 bg-warn-ink/5 px-3 py-2.5 text-[12.5px] text-warn-ink">{failure}</p>}
         {notice && <p role="status" className="rounded-lg border border-line bg-sunken px-3 py-2.5 text-[12.5px]">{notice} Now the next one.</p>}
         {kind === "spending" && categoriesError && <SectionError boxed what="load the categories" error={new Error(userMessage(categoriesError))} onRetry={onRetryCategories ?? (() => {})} />}
-        <div className="grid gap-3.5 sm:grid-cols-2">
-          <TextField id="entry-day" type="date" label={words.dayLabel} value={form.day} min={MONEY_ENTRY_LIMITS.firstDay} max={today} error={errors.day} onChange={(e) => change({ day: e.target.value })} />
+        {/* while the receipts go up the expense is already in: something typed now would not be */}
+        <fieldset disabled={going !== null} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3.5 sm:grid-cols-2">
+          <TextField id={BOX.day} type="date" label={words.dayLabel} value={form.day} min={MONEY_ENTRY_LIMITS.firstDay} max={today} error={errors.day} onChange={(e) => change({ day: e.target.value })} />
           {kind === "spending" && (
             <SelectField
-              id="entry-category"
+              id={BOX.categoryId}
               label="Category"
               value={form.categoryId}
               disabled={categories === null}
@@ -411,12 +474,12 @@ export function EntryWindow({ kind, entry, tenantId, country, timeZone, today, c
               onChange={(e) => change({ categoryId: e.target.value })}
             />
           )}
-          <TextField id="entry-amount" label={amountLabel(country)} inputMode="decimal" mono placeholder="e.g. 1,250" value={form.amount} hint={readBack(form.amount, country)} error={errors.amount} onChange={(e) => change({ amount: e.target.value })} />
+          <TextField id={BOX.amount} label={amountLabel(country)} inputMode="decimal" mono placeholder="e.g. 1,250" value={form.amount} hint={readBack(form.amount, country)} error={errors.amount} onChange={(e) => change({ amount: e.target.value })} />
           <div className={kind === "income" ? "sm:col-span-2" : ""}>
-            <TextField id="entry-party" label={words.partyLabel} hint={words.partyHint} maxLength={MONEY_ENTRY_LIMITS.party} value={form.party} error={errors.party} onChange={(e) => change({ party: e.target.value })} />
+            <TextField id={BOX.party} label={words.partyLabel} hint={words.partyHint} maxLength={MONEY_ENTRY_LIMITS.party} value={form.party} error={errors.party} onChange={(e) => change({ party: e.target.value })} />
           </div>
           <SelectField
-            id="entry-method"
+            id={BOX.method}
             label={words.methodLabel}
             value={form.method}
             error={errors.method}
@@ -424,7 +487,7 @@ export function EntryWindow({ kind, entry, tenantId, country, timeZone, today, c
             onChange={(e) => change({ method: e.target.value as ApiEntryMethod | "" })}
           />
           <TextField
-            id="entry-reference"
+            id={BOX.reference}
             label={referenceLabel(form.method)}
             hint="Optional."
             mono
@@ -433,9 +496,24 @@ export function EntryWindow({ kind, entry, tenantId, country, timeZone, today, c
             error={errors.reference}
             onChange={(e) => change({ reference: e.target.value })}
           />
-        </div>
-        <TextArea id="entry-note" label="Note" hint="Optional: what it was for." maxLength={MONEY_ENTRY_LIMITS.note} value={form.note} error={errors.note} onChange={(e) => change({ note: e.target.value })} />
-        {entry && <History entry={entry} timeZone={timeZone} />}
+          <div className="sm:col-span-2">
+            <TextArea id={BOX.note} label="Note" hint="Optional: what it was for." maxLength={MONEY_ENTRY_LIMITS.note} value={form.note} error={errors.note} onChange={(e) => change({ note: e.target.value })} />
+          </div>
+        </fieldset>
+        {kind === "spending" && (
+          <ExpenseReceipts
+            kept={kept}
+            onRemove={(r) => void removeReceipt(r)}
+            waiting={waiting}
+            onWaiting={(files) => { setWaiting(files); setNotice(null); }}
+            sending={going}
+            onStop={() => stopper.current?.abort()}
+            disabled={busy !== null}
+            tenantId={tenantId}
+            timeZone={timeZone}
+          />
+        )}
+        {current && <History entry={current} timeZone={timeZone} />}
       </form>
     </Modal>
   );
@@ -449,8 +527,15 @@ function History({ entry, timeZone }: { entry: MoneyEntry; timeZone?: string }) 
   );
 }
 
-/** A cancelled entry: what it said, why it was cancelled, and who did what. It can no longer be changed. */
-function CancelledEntryWindow({ kind, entry, money, timeZone, onClose }: { kind: EntryKind; entry: MoneyEntry; money: (cents: number) => string; timeZone?: string; onClose: () => void }) {
+/** A cancelled entry: what it said, its receipts, why it was cancelled, and who did what. It can no longer be changed. */
+function CancelledEntryWindow({ kind, entry, money, tenantId, timeZone, onClose }: {
+  kind: EntryKind;
+  entry: MoneyEntry;
+  money: (cents: number) => string;
+  tenantId: string;
+  timeZone?: string;
+  onClose: () => void;
+}) {
   const words = WORDS[kind];
   const facts: [string, string | null][] = [
     [words.dayLabel, formatReportDate(entry.day)],
@@ -480,7 +565,10 @@ function CancelledEntryWindow({ kind, entry, money, timeZone, onClose }: { kind:
           </div>
         ))}
       </dl>
-      <div className="mt-4"><History entry={entry} timeZone={timeZone} /></div>
+      <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-4">
+        <ExpenseReceipts kept={entry.receipts} tenantId={tenantId} timeZone={timeZone} />
+        <History entry={entry} timeZone={timeZone} />
+      </div>
     </Modal>
   );
 }

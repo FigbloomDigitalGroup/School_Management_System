@@ -138,6 +138,17 @@ function encodeQueryComponent(s: string): string {
   return encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
+/**
+ * The header a download link asks for: the file is saved under the name it was sent with. A name in plain ASCII is given as it is. S3 refuses a
+ * header with a character outside ISO-8859-1 (a Mac puts one before "PM" in a screenshot's name), so any other name is given percent-encoded,
+ * which browsers prefer (RFC 6266), beside a plain one for a program that knows only that.
+ */
+function attachmentHeader(filename: string): string {
+  const safe = filename.replace(/["\\\r\n]/g, "_");
+  if (/^[\x20-\x7e]*$/.test(safe)) return `attachment; filename="${safe}"`;
+  return `attachment; filename="${safe.replace(/[^\x20-\x7e]+/g, "_")}"; filename*=UTF-8''${encodeQueryComponent(safe)}`;
+}
+
 function amzTimestamps(now: Date): { amzDate: string; dateStamp: string } {
   const iso = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   return { amzDate: iso, dateStamp: iso.slice(0, 8) };
@@ -349,10 +360,7 @@ export class S3StorageProvider implements StorageProvider {
   async createPresignedDownload(req: PresignedDownloadRequest): Promise<StoragePresignResult> {
     const ttl = Math.min(Math.max(req.expiresInSeconds ?? this.defaultTtl, 60), 900);
     const extra: Record<string, string> = {};
-    if (req.downloadFilename) {
-      const safeName = req.downloadFilename.replace(/["\\\r\n]/g, "_");
-      extra["response-content-disposition"] = `attachment; filename="${safeName}"`;
-    }
+    if (req.downloadFilename) extra["response-content-disposition"] = attachmentHeader(req.downloadFilename);
     const creds = await this.credentialsOrNull();
     if (!creds) return { status: "error", code: CREDENTIALS_UNAVAILABLE };
     const link = this.presign(creds, "GET", req.objectKey, ttl, extra);

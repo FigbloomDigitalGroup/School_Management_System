@@ -1,6 +1,6 @@
 import {
   MONEY_ENTRY_LIMITS, PAYMENT_METHOD_SHORT, countryProfile, formatMoney,
-  type ApiEntryMethod, type ApiEntryTotals, type ApiExpense, type ApiExpenseCategory, type ApiOtherIncome, type ExpenseFilter,
+  type ApiEntryMethod, type ApiEntryTotals, type ApiExpense, type ApiExpenseCategory, type ApiExpenseReceipt, type ApiOtherIncome, type ExpenseFilter,
 } from "@figbloom/shared";
 import { countOf, formatReportDate, readDay } from "./financeReportText";
 
@@ -110,6 +110,8 @@ export interface MoneyEntry {
   cancelledAt: string | null;
   cancelledBy: string | null;
   cancelReason: string | null;
+  /** The photos and PDFs kept with an expense. Other income has none. */
+  receipts: readonly ApiExpenseReceipt[];
 }
 
 const common = (e: ApiExpense | ApiOtherIncome) => ({
@@ -127,8 +129,8 @@ const common = (e: ApiExpense | ApiOtherIncome) => ({
   cancelReason: e.void_reason,
 });
 
-export const entryOfExpense = (e: ApiExpense): MoneyEntry => ({ ...common(e), day: e.spent_on, party: e.payee, categoryId: e.category_id, categoryName: e.category_name });
-export const entryOfIncome = (e: ApiOtherIncome): MoneyEntry => ({ ...common(e), day: e.received_on, party: e.source, categoryId: null, categoryName: null });
+export const entryOfExpense = (e: ApiExpense): MoneyEntry => ({ ...common(e), day: e.spent_on, party: e.payee, categoryId: e.category_id, categoryName: e.category_name, receipts: e.receipts });
+export const entryOfIncome = (e: ApiOtherIncome): MoneyEntry => ({ ...common(e), day: e.received_on, party: e.source, categoryId: null, categoryName: null, receipts: [] });
 
 /** What an entry says: what the form reads and what a correction compares. */
 export interface EntryContent {

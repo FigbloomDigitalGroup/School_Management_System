@@ -11,7 +11,8 @@ with every header in `requiredHeaders` → `POST …/objects/{id}/complete` (the
 away a mismatch) → `POST …/objects/{id}/download-url` for a short-lived link, `DELETE …/objects/{id}` to remove. Records
 keep the object id, never a bucket path. The object key is made by the database (`tenants/<school>/<type>/<id>`). The
 table keeps forced RLS, its `figbloom_app` tenant policy and its grants from migration 090; migration 102 only widens the
-type check and adds one owner rule.
+type check and adds one owner rule. A download link saves the file under the name it was sent with, also when that name has characters
+S3 does not take in a header (it is then sent percent-encoded, `filename*`).
 
 ## Owner types (migration `102_storage_owner_types.sql`, code `src/modules/storage/ownerTypes.ts`)
 
@@ -22,6 +23,7 @@ type check and adds one owner rule.
 | `homework_attachment`, `learning_material`, `exam_paper` | `resource.academics.write` (as the homework, materials and paper endpoints) | `resource.academics.read` | nobody else | standard list, 25 MiB | optional |
 | `avatar` | `resource.document.write` (People area) | `resource.document.read` | any member, for the photo naming their own user id: start, finish own upload, read, delete | JPEG, PNG, WebP, 5 MiB | required: a learner or a member of this school |
 | `school_logo` | `resource.school_profile.write` (full administrators) | `resource.school_profile.read` | any member of the school may read it | JPEG, PNG, WebP, 5 MiB | optional |
+| `expense_receipt` (migration 215) | `resource.expense.write` (as `POST /finance/expenses`) | `resource.expense.read` | nobody else | JPEG, PNG, WebP, PDF, 10 MiB | required: an expense of this school. Cancelled, or with five receipts already, it takes no more (409); cancelled, it keeps what it has (`EXPENSES.md`) |
 
 Standard list: PDF, JPEG, PNG, WebP, CSV, plain text, JSON, XLSX, DOCX.
 
@@ -34,8 +36,8 @@ Rules that hold for every type:
 - A family path is checked live on every call (`family_my_children()`): a revoked link closes it at once.
 - A caller with no staff permission for the action gets the same 403 for a missing object and for someone else's object,
   so object ids cannot be probed. Staff get 404 for a missing object, as before.
-- `owner_resource_id` cannot change after creation (trigger from 090), and the database refuses a payment proof or avatar
-  without one (`storage_objects_owner_id_required_chk`).
+- `owner_resource_id` cannot change after creation (trigger from 090), and the database refuses a payment proof, an avatar or an expense
+  receipt without one (`storage_objects_owner_id_required_chk`).
 - The OpenAPI `x-figbloom-permissions` still lists `resource.document.*` (true for the sample request the RBAC matrix
   sends); each operation's `description` states the per-type rules.
 

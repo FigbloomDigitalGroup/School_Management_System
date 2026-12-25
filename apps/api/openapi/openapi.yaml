@@ -23362,15 +23362,16 @@ paths:
       description: "Authorization, accepted content types and size limits depend on `owner_resource_type`
         (apps/api/docs/STORAGE-OWNER-TYPES.md). Staff need the owning domain's permission: directory_document,
         export_artifact, medication_authorization, general and avatar `resource.document.write`; payment_proof
-        `resource.finance.administer`; homework_attachment, learning_material and exam_paper `resource.academics.write`;
-        school_logo `resource.school_profile.write`. Without that permission only two narrow paths exist: a parent may
-        upload a payment_proof whose owner_resource_id is an invoice of one of their own children (live family link), and
-        any member of the school may upload the avatar whose owner_resource_id is their own user id. owner_resource_id is
-        required for payment_proof (an invoice of this school) and avatar (a learner or a member of this school); for the
-        other types it is optional and not used to authorize. Content types: payment_proof JPEG, PNG, WebP or PDF up to 10
-        MiB; avatar and school_logo JPEG, PNG or WebP up to 5 MiB; every other type PDF, JPEG, PNG, WebP, CSV, plain text,
-        JSON, XLSX or DOCX up to 25 MiB. A caller with no staff write permission and no membership of this school is
-        refused (403) before the body is read."
+        `resource.finance.administer`; expense_receipt `resource.expense.write`; homework_attachment, learning_material and
+        exam_paper `resource.academics.write`; school_logo `resource.school_profile.write`. Without that permission only two
+        narrow paths exist: a parent may upload a payment_proof whose owner_resource_id is an invoice of one of their own
+        children (live family link), and any member of the school may upload the avatar whose owner_resource_id is their own
+        user id. owner_resource_id is required for payment_proof (an invoice of this school), avatar (a learner or a member of
+        this school) and expense_receipt (an expense of this school); for the other types it is optional and not used to
+        authorize. Content types: payment_proof and expense_receipt JPEG, PNG, WebP or PDF up to 10 MiB; avatar and
+        school_logo JPEG, PNG or WebP up to 5 MiB; every other type PDF, JPEG, PNG, WebP, CSV, plain text, JSON, XLSX or DOCX
+        up to 25 MiB. An expense_receipt is refused (409) when its expense is cancelled or keeps five receipts already. A
+        caller with no staff write permission and no membership of this school is refused (403) before the body is read."
       parameters:
         - name: tenantId
           in: path
@@ -23402,6 +23403,7 @@ paths:
                     - chat_attachment
                     - avatar
                     - school_logo
+                    - expense_receipt
                 owner_resource_id:
                   anyOf:
                     - type: string
@@ -23485,6 +23487,12 @@ paths:
         "401": *a6
         "403": *a7
         "404": *a8
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/tenants/{tenantId}/storage/objects/{objectId}/complete:
     post:
       operationId: completeStorageUpload
@@ -23498,7 +23506,8 @@ paths:
       summary: Verify and finalize an uploaded object
       description: "Needs the owner type's staff write permission (see initStorageUpload), or: a parent finishing their own
         payment_proof upload while the invoice's learner is still their child; a member finishing their own avatar upload.
-        A caller without any staff write permission gets 403 for an object that does not exist or is not theirs."
+        An expense_receipt is refused (409) when its expense was cancelled, or got its fifth receipt, in the meantime. A
+        caller without any staff write permission gets 403 for an object that does not exist or is not theirs."
       parameters:
         - name: tenantId
           in: path
@@ -23557,8 +23566,8 @@ paths:
       summary: Get storage object metadata
       description: "Needs the owner type's staff read permission: directory_document, export_artifact,
         medication_authorization, general and avatar `resource.document.read`; payment_proof `resource.finance.read`;
-        homework_attachment, learning_material and exam_paper `resource.academics.read`; school_logo
-        `resource.school_profile.read`. Without it: a parent may read payment_proof objects of their own children's invoices,
+        expense_receipt `resource.expense.read`; homework_attachment, learning_material and exam_paper
+        `resource.academics.read`; school_logo `resource.school_profile.read`. Without it: a parent may read payment_proof objects of their own children's invoices,
         a member may read the avatar that names their own user id, and every member of the school may read a school_logo.
         A caller without any staff read permission gets 403 for an object that does not exist or is not theirs."
       parameters:
@@ -23598,8 +23607,8 @@ paths:
         - Storage
       summary: Delete a storage object
       description: "Needs the owner type's staff write permission (see initStorageUpload), or a member deleting the avatar
-        that names their own user id. A family cannot delete a payment proof. A caller without any staff write permission
-        gets 403 for an object that does not exist or is not theirs."
+        that names their own user id. A family cannot delete a payment proof, and nobody the receipt of a cancelled expense
+        (409). A caller without any staff write permission gets 403 for an object that does not exist or is not theirs."
       parameters:
         - name: tenantId
           in: path
@@ -23621,6 +23630,12 @@ paths:
         "401": *a6
         "403": *a7
         "404": *a8
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/tenants/{tenantId}/storage/objects/{objectId}/download-url:
     post:
       operationId: createStorageDownloadUrl
@@ -52785,6 +52800,7 @@ components:
         - voided_at
         - voided_by_name
         - void_reason
+        - receipts
       properties:
         id:
           type: string
@@ -52854,6 +52870,47 @@ components:
           type:
             - string
             - "null"
+        receipts:
+          type: array
+          maxItems: 5
+          description: "The photos and PDFs kept with the expense, in the order they were added. They are sent, opened and removed through
+            the storage operations, as files of the owner type `expense_receipt` whose `owner_resource_id` is the expense."
+          items:
+            $ref: "#/components/schemas/FinanceExpenseReceipt"
+    FinanceExpenseReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - file_name
+        - content_type
+        - byte_size
+        - added_at
+        - added_by_name
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The stored file's id, which the storage operations take.
+        file_name:
+          type: string
+        content_type:
+          type: string
+          enum:
+            - image/jpeg
+            - image/png
+            - image/webp
+            - application/pdf
+        byte_size:
+          type: integer
+        added_at:
+          type: string
+          format: date-time
+        added_by_name:
+          type:
+            - string
+            - "null"
+          description: "Who added it: their name on the staff list, else on their account."
     FinanceOtherIncome:
       type: object
       additionalProperties: false
