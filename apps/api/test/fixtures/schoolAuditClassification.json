@@ -182,6 +182,7 @@
   "finance.expense.recorded": "financial",
   "finance.expense.updated": "financial",
   "finance.expense.voided": "financial",
+  "finance.expense_budget.changed": "financial",
   "finance.expense_category.archived": "financial",
   "finance.expense_category.created": "financial",
   "finance.expense_category.restored": "financial",

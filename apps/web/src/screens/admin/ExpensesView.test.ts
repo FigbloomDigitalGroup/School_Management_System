@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { formatMoney, type ApiExpense, type ApiExpenseCategory, type ApiOtherIncome } from "@figbloom/shared";
 import {
   EXPENSES_TABS, NO_FILTERS, amountLabel, amountText, apiFilterOf, archiveQuestion, cancelQuestion, cancelledNote, categoryChoices, categoryFilterChoices, categoryHint, categoryNameProblem,
-  datesOnly, datesProblem, datesWords, emptyEntryForm, entryChange, entryOfExpense, entryOfIncome, expensesKey, filtersFrom, formForNext, formFromEntry, historyLines, isFiltered, isInFilter,
-  momentWords, pageWords, paramsOf, periodRange, readAmount, readEntryForm, recordedMessage, referenceLabel, tabFrom, totalSub,
-  type EntryForm, type ListFilters,
+  datesOnly, datesProblem, datesWords, emptyEntryForm, entriesPath, entryChange, entryOfExpense, entryOfIncome, expensesKey, filtersFrom, formForNext, formFromEntry, historyLines, isFiltered, isInFilter,
+  momentWords, pageWords, paramsOf, periodRange, readAmount, readBack, readEntryForm, readFigures, recordedMessage, referenceLabel, shownFrom, shownParams, tabFrom, totalSub,
+  type EntryForm, type ListFilters, type ShownExpenses,
 } from "./ExpensesView";
 
 const money = (cents: number) => formatMoney(cents, "KE");
@@ -26,7 +26,7 @@ const form = (o: Partial<EntryForm> = {}): EntryForm => ({ day: "2026-12-12", ca
 
 describe("the tabs and the address", () => {
   it("opens Spending unless the address names another tab", () => {
-    expect(EXPENSES_TABS.map((t) => t.label)).toEqual(["Spending", "Other income", "Categories"]);
+    expect(EXPENSES_TABS.map((t) => t.label)).toEqual(["Spending", "Other income", "Budget", "Categories"]);
     expect(["", "tab=income", "tab=categories", "tab=spending", "tab=nonsense"].map((q) => tabFrom(new URLSearchParams(q)))).toEqual(["spending", "income", "categories", "spending", "spending"]);
   });
 
@@ -52,6 +52,28 @@ describe("the tabs and the address", () => {
   it("keeps only the dates when another tab is opened", () => {
     expect(datesOnly(filters({ period: "dates", from: "2026-09-01", to: "2026-12-04", categoryId: FOOD, method: "cash", search: "rice", hideCancelled: true })))
       .toEqual(filters({ period: "dates", from: "2026-09-01", to: "2026-12-04" }));
+  });
+
+  it("reads back the whole page it writes, and keeps a year only for the budget", () => {
+    const dates = filters({ period: "dates", from: "2026-09-01", to: "2026-12-04" });
+    const cases: ShownExpenses[] = [
+      { tab: "spending", filters: NO_FILTERS, year: "" },
+      { tab: "income", filters: filters({ search: "rotary" }), year: "" },
+      { tab: "budget", filters: NO_FILTERS, year: "" },
+      { tab: "budget", filters: dates, year: "y25" }, // the dates wait for the tab they are used on
+      { tab: "categories", filters: dates, year: "" },
+    ];
+    for (const shown of cases) expect(shownFrom(shownParams(shown)), shownParams(shown).toString()).toEqual(shown);
+    expect(shownParams({ tab: "budget", filters: NO_FILTERS, year: "y25" }).toString()).toBe("tab=budget&year=y25");
+    expect(shownFrom(new URLSearchParams("tab=income&year=y25")).year).toBe("");
+  });
+
+  it("is opened by another page's figure on exactly the entries that make it", () => {
+    const path = entriesPath("spending", { from: "2026-01-01", to: "2026-12-31" }, FOOD);
+    expect(path).toBe(`admin/expenses?from=2026-01-01&to=2026-12-31&category=${FOOD}&cancelled=hide`);
+    const { tab, filters: opened } = shownFrom(new URLSearchParams(path.split("?")[1]));
+    expect([tab, apiFilterOf("spending", opened, TODAY)]).toEqual(["spending", { from: "2026-01-01", to: "2026-12-31", categoryId: FOOD, cancelled: false }]);
+    expect(entriesPath("income", { from: "2026-01-01", to: "2026-12-31" })).toBe("admin/expenses?tab=income&from=2026-01-01&to=2026-12-31&cancelled=hide");
   });
 
   it("keys its queries by school, so one prefix drops them all", () => {
@@ -161,6 +183,16 @@ describe("an amount as typed", () => {
     const read = readAmount(typed);
     expect(read.ok).toBe(false);
     if (!read.ok) expect(read.message).toContain(words);
+  });
+
+  it("reads 0 as nothing where nothing is an answer, as in a budget, and never a blank", () => {
+    expect([readFigures("0"), readFigures("0.00"), readFigures("1,250.50")]).toEqual([{ ok: true, cents: 0 }, { ok: true, cents: 0 }, { ok: true, cents: 125_050 }]);
+    expect([readFigures("").ok, readFigures("  ").ok]).toEqual([false, false]);
+  });
+
+  it("says a big amount back with its thousands set apart, and nothing while it cannot be read", () => {
+    expect([readBack("5000000", "KE"), readBack("1,250.50", "KE"), readBack("1000", "KE")]).toEqual([money(500_000_000), money(125_050), money(100_000)]);
+    expect([readBack("999.99", "KE"), readBack("", "KE"), readBack("12,50", "KE"), readBack("a lot", "KE")]).toEqual([undefined, undefined, undefined, undefined]);
   });
 
   it("writes an amount the way it reads it", () => {

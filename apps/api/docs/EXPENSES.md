@@ -3,8 +3,8 @@
 What a school has paid out, and what it received besides fees. With the fee payments the system already holds, this is what the "Income and
 expenditure" report is made of.
 
-Plan approved by the owner on 25 Dec 2026, in five steps. This document describes the API of steps 1 (expenses and other income) and 3 (the
-report). The later steps are listed at the end.
+Plan approved by the owner on 25 Dec 2026, in five steps. This document describes the API of steps 1 (expenses and other income), 3 (the
+report) and 4 (the budget). The last step is listed at the end.
 
 ## Owner decisions (25 Dec 2026)
 
@@ -21,8 +21,8 @@ report). The later steps are listed at the end.
 
 | Code | Allows |
 |---|---|
-| `resource.expense.read` | the categories, the expenses, the other income and the periods; the report, together with `resource.finance.read` |
-| `resource.expense.write` | record, correct and cancel entries; add, rename, order, archive and restore categories |
+| `resource.expense.read` | the categories, the expenses, the other income, the budget and the periods; the report, together with `resource.finance.read` |
+| `resource.expense.write` | record, correct and cancel entries; add, rename, order, archive and restore categories; set the budget |
 
 - `school_admin` and `super_admin` hold both through the role catalogue (migration 213).
 - The Fees area implies both however it is held: a direct grant, a school role, or an organisation administrator's delegation of
@@ -30,7 +30,7 @@ report). The later steps are listed at the end.
   one without the other.
 - `resource.expense.read` alone is a working read-only access. No screen offers it today.
 
-## Data (migration `213_expenses_and_other_income.sql`)
+## Data (migrations `213_expenses_and_other_income.sql` and `214_expense_budget.sql`)
 
 - `finance_expense_categories`: `name` (one per school, ignoring case and spacing), `sort_order`, `archived_at`. Every school gets the same
   ready-made list, the schools there are by the migration and each new one by a trigger on `tenants`: Salaries, Food, Transport and fuel,
@@ -40,8 +40,10 @@ report). The later steps are listed at the end.
 - `finance_expenses`: `spent_on`, `category_id`, `amount_minor`, `payee`, `method` (`mpesa`, `bank`, `cash`, `cheque`), `reference`, `note`,
   and who recorded, last corrected and cancelled it.
 - `finance_other_income`: `received_on` and `source` instead of the day, the category and the payee; the rest is the same.
+- `finance_expense_budgets` (214): one `amount_minor` for a category in an academic year, who set it first and who changed it last. An amount
+  taken away becomes null; the row stays.
 
-No fee, invoice or payment table is touched. The worker reads none of these tables. Row security is forced on all three, by school.
+No fee, invoice or payment table is touched. The worker reads none of these tables. Row security is forced on all four, by school.
 
 ## Rules
 
@@ -81,6 +83,8 @@ Under `/v1/tenants/{tenantId}/finance`:
 | `POST /other-income` | record one |
 | `PATCH /other-income/{incomeId}` | correct one |
 | `POST /other-income/{incomeId}/void` | cancel one, with a reason |
+| `GET /expense-budget?academic_year_id=` | the year's budget by category, beside what was spent |
+| `PUT /expense-budget` | set, change or take away the budget of the categories named |
 | `GET /periods` | the academic years, newest first, with their terms: names and dates |
 | `GET /reports/income-and-expenditure?term_id=` or `?academic_year_id=` or `?from=&to=` | the report |
 
@@ -103,6 +107,8 @@ expenses each time it is asked for, so a correction or a cancellation is in it a
   and bills not yet paid are not in the system.
 - `first_expense_on` is the day of the school's earliest expense, whatever the period. The page warns when it is after the first day of the
   period, so months with nothing recorded are not taken for months with nothing spent.
+- **The budget** is given for a whole academic year only: `budget_minor` on each category and `total_budget_minor`. For a term and for two days
+  they are null.
 - `unpaid_fees` is what is still owed on the invoices of the period's terms (for two days: of the terms they touch) by the rule of the Fee
   balances report: billed less paid, never below nothing, cancelled invoices left out. It is as of today, not as of the end of the period, and
   is in no total. Null when the period touches no term.
@@ -111,10 +117,24 @@ The report needs both `resource.expense.read` and `resource.finance.read`, since
 because a bursar with only the Fees area may not read the academic calendar (`resource.academics.read`); it gives names and dates and nothing
 else, without archived terms.
 
+## The budget
+
+`src/modules/finance/expenseBudgets.ts`. One amount for each category in an academic year: what the school means to spend. It is a plan. It may be
+changed or taken away at any time, it stops no expense, and nothing but the difference is worked out from it.
+
+- `PUT` names the categories to change; the ones left out keep their budget, so two people who work on different categories do not undo each
+  other's. An amount from 0 to KSh 1,000,000,000; 0 means nothing is to be spent, null means there is no budget. Every category and the year must
+  be the school's own, or nothing is changed (404).
+- What was spent is counted by the report's own query (`spendingByCategory`), from the year's first day to its last. The budget page and the
+  report's year view therefore always agree.
+- Every category that takes expenses now is listed, with or without a budget; an archived one while it has a budget or expenses in the year.
+- `total_spent_minor` counts every category, also those with no budget; the page says how much of it that is.
+- `changed_at` and `changed_by_name` say who changed the year's budget last. The audit log gets `finance.expense_budget.changed` with what each
+  amount was and became; a request that changes nothing writes nothing.
+
 ## Not built yet
 
-- The budget (step 4) and receipt photos (step 5). The pages of steps 2 and 3 are in `apps/web/src/screens/admin` (`Expenses.tsx`,
-  `IncomeExpenditureReport.tsx`).
+- Receipt photos (step 5). The pages of steps 2 to 4 are in `apps/web/src/screens/admin` (`Expenses.tsx`, `IncomeExpenditureReport.tsx`).
 - Not planned for the first release: supplier bills not yet paid, approvals, the phone app, importing old expenses from a spreadsheet,
   provisions, eTIMS, a ledger or a balance sheet.
 - Closing a period. An entry of a past month can be corrected or cancelled at any time, so a report printed again later may differ.

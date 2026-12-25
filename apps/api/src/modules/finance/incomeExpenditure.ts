@@ -1,6 +1,7 @@
 import type { Tx } from "../../db/sql.js";
 import { getAcademicYearById, getTermById } from "../academics/structure.js";
 import { schoolToday } from "../tenancy/schoolClock.js";
+import { spendingByCategory, spendingTotals, type CategorySpending, type SpendingTotals } from "./expenseBudgets.js";
 import { toMinor } from "./money.js";
 
 /**
@@ -10,6 +11,7 @@ import { toMinor } from "./money.js";
  *    day it was completed: the rule of the Collections report, so both come to the same for the same days.
  *  - Fee payments are one figure. A payment settles an invoice, not a fee, so nothing says which fee it paid for (feeStructureReport.ts).
  *  - A cancelled entry is in no figure.
+ *  - A whole academic year is given with its budget (expenseBudgets.ts). A term and two days have none: a budget is for a year.
  *  - What families still owe is given apart, as it stands today, and is in no total: it is not income until it is paid.
  */
 
@@ -19,14 +21,6 @@ export type ReportPeriod = { termId: string } | { academicYearId: string } | { f
 export interface CountedMoney {
   count: number;
   amount_minor: number;
-}
-
-export interface ExpenseLine extends CountedMoney {
-  category_id: string;
-  /** The category's name now. */
-  category_name: string;
-  /** An archived category is listed only for a period it has expenses in. */
-  archived: boolean;
 }
 
 export interface UnpaidFees {
@@ -39,7 +33,7 @@ export interface UnpaidFees {
   terms: Array<{ term_id: string; label: string; academic_year_label: string; amount_minor: number }>;
 }
 
-export interface IncomeExpenditureReport {
+export interface IncomeExpenditureReport extends SpendingTotals {
   /** The first and the last day counted: the term's or the year's own dates, or the two days asked for. */
   from: string;
   to: string;
@@ -51,8 +45,7 @@ export interface IncomeExpenditureReport {
   other_income: CountedMoney;
   total_income_minor: number;
   /** Every category that takes expenses now, with nothing under it too, and the archived ones that have some; in the school's own order. */
-  expenses: ExpenseLine[];
-  total_spent_minor: number;
+  expenses: CategorySpending[];
   /** What came in less what was spent: negative when more was spent. */
   left_over_minor: number;
   /** The day of the school's earliest expense, whatever the period: nothing was recorded before it. Null when there is none at all. */
@@ -122,33 +115,21 @@ export async function incomeExpenditureReport(tx: Tx, input: { tenantId: string;
       WHERE e.tenant_id = $1 AND e.voided_at IS NULL AND e.received_on BETWEEN $2::date AND $3::date`,
     days,
   );
-  const spent = await tx.query<CountRow & { category_id: string; category_name: string; archived: boolean }>(
-    `SELECT c.id AS category_id, c.name AS category_name, c.archived_at IS NOT NULL AS archived,
-            count(e.id)::int AS count, COALESCE(sum(e.amount_minor), 0)::text AS amount
-       FROM finance_expense_categories c
-       LEFT JOIN finance_expenses e
-         ON e.tenant_id = c.tenant_id AND e.category_id = c.id AND e.voided_at IS NULL AND e.spent_on BETWEEN $2::date AND $3::date
-      WHERE c.tenant_id = $1
-      GROUP BY c.id, c.name, c.archived_at, c.sort_order
-     HAVING c.archived_at IS NULL OR count(e.id) > 0
-      ORDER BY c.sort_order, lower(c.name), c.id`,
-    days,
-  );
+  const expenses = await spendingByCategory(tx, { tenantId, from: period.from, to: period.to, budgetOfYear: period.term_id === null ? period.academic_year_id : null });
   const first = await tx.query<{ day: string | null }>(`SELECT min(spent_on)::text AS day FROM finance_expenses WHERE tenant_id = $1 AND voided_at IS NULL`, [tenantId]);
 
   const feePayments = counted(fees.rows[0]!);
   const otherIncome = counted(other.rows[0]!);
-  const expenses = spent.rows.map((r) => ({ category_id: r.category_id, category_name: r.category_name, archived: r.archived, ...counted(r) }));
   const totalIncome = feePayments.amount_minor + otherIncome.amount_minor;
-  const totalSpent = expenses.reduce((n, e) => n + e.amount_minor, 0);
+  const totals = spendingTotals(expenses);
   return {
     ...period,
     fee_payments: feePayments,
     other_income: otherIncome,
     total_income_minor: totalIncome,
     expenses,
-    total_spent_minor: totalSpent,
-    left_over_minor: totalIncome - totalSpent,
+    ...totals,
+    left_over_minor: totalIncome - totals.total_spent_minor,
     first_expense_on: first.rows[0]?.day ?? null,
     unpaid_fees: await unpaidFees(tx, tenantId, period),
   };

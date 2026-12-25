@@ -29,6 +29,8 @@ export function ReportSheet<T>({ spec, schoolName, printedOn, breakBetweenGroups
   // the report-wide totals read as one line ("Total — Billed: KSh 1,200 · Paid: KSh 900"): they never line up with a table's columns
   // when the report has several tables, so they are not drawn as a row
   const grandTotals = cols.flatMap((c, i) => (spec.totals?.[i] ? [{ header: c.header, text: spec.totals[i]! }] : []));
+  // the parts of a statement are read against each other: columns of one width stand under each other from one part to the next
+  const table = `w-full border-collapse text-left${spec.closing ? " table-fixed" : ""}`;
   return (
     <article className={`report-print bg-white p-5 ${spec.dense ? "text-[12px]" : "text-[13px]"} leading-snug text-black`} aria-label={spec.title}>
       <header className="mb-3 border-b-2 border-black pb-2">
@@ -43,7 +45,7 @@ export function ReportSheet<T>({ spec, schoolName, printedOn, breakBetweenGroups
           {g.rows.length === 0 ? (
             <p className="py-1.5 text-[12.5px]">Nothing to list.</p>
           ) : (
-            <table className="w-full border-collapse text-left">
+            <table className={table}>
               <thead>
                 <tr className={`border-b border-black ${spec.dense ? "text-[11px]" : "text-[12px]"} font-semibold`}>
                   {numbered && <th scope="col" className="w-8 py-1.5 pr-2 text-right">No.</th>}
@@ -78,7 +80,7 @@ export function ReportSheet<T>({ spec, schoolName, printedOn, breakBetweenGroups
       )}
 
       {spec.closing && (
-        <table className="mt-3 w-full border-collapse border-y-2 border-black text-left text-[14px] font-semibold">
+        <table className={`mt-3 border-y-2 border-black text-[14px] font-semibold ${table}`}>
           <tbody>
             <tr>
               {numbered && <td />}

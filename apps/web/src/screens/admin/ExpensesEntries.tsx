@@ -20,7 +20,7 @@ import { useTenantSession } from "../../lib/sessionContext";
 import {
   METHODS, NO_FILTERS, PERIODS, WORDS, amountLabel, apiFilterOf, cancelQuestion, cancelledNote, categoryChoices, categoryFilterChoices, categoryHint, datesProblem,
   emptyEntryForm, entryChange, entryOfExpense, entryOfIncome, entryWords, expensesKey, formForNext, formFromEntry, historyLines, isFiltered, isInFilter, methodName, pageWords,
-  periodRange, readEntryForm, recordedMessage, referenceLabel, totalSub,
+  periodRange, readBack, readEntryForm, recordedMessage, referenceLabel, totalSub,
   type EntryContent, type EntryForm, type EntryFormErrors, type EntryKind, type ListFilters, type MoneyEntry, type Period,
 } from "./ExpensesView";
 import { formatReportDate } from "./financeReportText";
@@ -411,7 +411,7 @@ export function EntryWindow({ kind, entry, tenantId, country, timeZone, today, c
               onChange={(e) => change({ categoryId: e.target.value })}
             />
           )}
-          <TextField id="entry-amount" label={amountLabel(country)} inputMode="decimal" mono placeholder="e.g. 1,250" value={form.amount} error={errors.amount} onChange={(e) => change({ amount: e.target.value })} />
+          <TextField id="entry-amount" label={amountLabel(country)} inputMode="decimal" mono placeholder="e.g. 1,250" value={form.amount} hint={readBack(form.amount, country)} error={errors.amount} onChange={(e) => change({ amount: e.target.value })} />
           <div className={kind === "income" ? "sm:col-span-2" : ""}>
             <TextField id="entry-party" label={words.partyLabel} hint={words.partyHint} maxLength={MONEY_ENTRY_LIMITS.party} value={form.party} error={errors.party} onChange={(e) => change({ party: e.target.value })} />
           </div>

@@ -1,7 +1,8 @@
 import { formatMoney, type ApiFinanceTerm, type ApiFinanceYear, type ApiIncomeExpenditure, type IncomeExpenditurePeriod } from "@figbloom/shared";
 import type { SelectOption, SelectOptionGroup } from "../../components/ui/Field";
 import type { ReportSpec } from "../../lib/reportOutput";
-import { NO_FILTERS, datesWords, paramsOf } from "./ExpensesView";
+import { NO_BUDGET, unbudgetedNote } from "./ExpenseBudgetView";
+import { datesWords, entriesPath } from "./ExpensesView";
 import { countOf, formatReportDate, readDay } from "./financeReportText";
 
 /**
@@ -99,17 +100,14 @@ export interface StatementLine {
   label: string;
   count: number;
   amountMinor: number;
+  /** What the school means to spend under the category in the year; null when it has not said. Not on a line that cannot have a budget (income). */
+  budgetMinor?: number | null;
   /** The page with the entries behind the line, under /s/<slug>/; null when there are none. */
   opens: string | null;
 }
 
 /** Money that can be less than nothing: "−KSh 900". */
 export const signedMoney = (minor: number, country: string): string => (minor < 0 ? `−${formatMoney(-minor, country)}` : formatMoney(minor, country));
-
-/** The Expenses page showing exactly the entries that make a figure: these days, this category, without the cancelled ones. */
-function entriesPath(tab: "spending" | "income", r: ApiIncomeExpenditure, categoryId = ""): string {
-  return `admin/expenses?${paramsOf(tab, { ...NO_FILTERS, period: "dates", from: r.from, to: r.to, categoryId, hideCancelled: true })}`;
-}
 
 export function incomeLines(r: ApiIncomeExpenditure): StatementLine[] {
   return [
@@ -118,28 +116,42 @@ export function incomeLines(r: ApiIncomeExpenditure): StatementLine[] {
   ];
 }
 
-/** A line for each category something was spent on, in the school's own order. A category with nothing under it is named in the notes instead. */
+const hasLine = (e: ApiIncomeExpenditure["expenses"][number]): boolean => e.count > 0 || e.budget_minor !== null;
+
+/**
+ * A line for each category something was spent on, and for a year also for each that has a budget, in the school's own order. A category with neither
+ * is named in the notes instead.
+ */
 export function spendingLines(r: ApiIncomeExpenditure): StatementLine[] {
-  const spent = r.expenses.filter((e) => e.count > 0);
-  if (spent.length === 0) return [{ key: "none", label: "No spending recorded", count: 0, amountMinor: 0, opens: null }];
-  return spent.map((e) => ({ key: e.category_id, label: e.category_name, count: e.count, amountMinor: e.amount_minor, opens: entriesPath("spending", r, e.category_id) }));
+  const lines = r.expenses.filter(hasLine);
+  if (lines.length === 0) return [{ key: "none", label: "No spending recorded", count: 0, amountMinor: 0, opens: null }];
+  return lines.map((e) => ({
+    key: e.category_id, label: e.category_name, count: e.count, amountMinor: e.amount_minor, budgetMinor: e.budget_minor,
+    opens: e.count === 0 ? null : entriesPath("spending", r, e.category_id),
+  }));
 }
 
+/** The statement. For a year with a budget it has a column more: what the school meant to spend. */
 export function statementSpec(r: ApiIncomeExpenditure, country: string): ReportSpec<StatementLine> {
   const money = (minor: number) => signedMoney(minor, country);
+  const planned = r.total_budget_minor;
+  const budgetText = (l: StatementLine) => (l.budgetMinor === undefined ? "" : l.budgetMinor === null ? NO_BUDGET : money(l.budgetMinor));
+  /** A line with a total: one text per column. */
+  const total = (label: string, minor: number, budget = "") => [label, "", ...(planned === null ? [] : [budget]), money(minor)];
   return {
     title: "Income and expenditure",
     subtitle: r.academic_year_label === null ? periodName(r) : `${periodName(r)} · ${datesWords(r)}`,
     columns: [
       { key: "line", header: "Item", text: (l) => l.label },
       { key: "entries", header: "Entries", align: "right", text: (l) => l.count.toLocaleString("en-US") },
+      ...(planned === null ? [] : [{ key: "budget", header: "Budget", align: "right" as const, text: budgetText }]),
       { key: "amount", header: "Amount", align: "right", text: (l) => money(l.amountMinor) },
     ],
     groups: [
-      { heading: "Income", rows: incomeLines(r), totals: ["Total income", "", money(r.total_income_minor)] },
-      { heading: "Spending", rows: spendingLines(r), totals: ["Total spent", "", money(r.total_spent_minor)] },
+      { heading: "Income", rows: incomeLines(r), totals: total("Total income", r.total_income_minor) },
+      { heading: "Spending", rows: spendingLines(r), totals: total("Total spent", r.total_spent_minor, planned === null ? "" : money(planned)) },
     ],
-    closing: ["Left over", "", money(r.left_over_minor)],
+    closing: total("Left over", r.left_over_minor),
     notes: [...missingSpending(r), ...reportNotes(r, country)].map((n) => `${n.lead} ${n.text}`.trim()),
   };
 }
@@ -173,7 +185,7 @@ function whoseInvoices(r: ApiIncomeExpenditure, terms: NonNullable<ApiIncomeExpe
 /** What the report says about itself under the figures, on the screen and on the printed sheet. */
 export function reportNotes(r: ApiIncomeExpenditure, country: string): ReportNote[] {
   const unpaid = r.unpaid_fees;
-  const nothingUnder = r.expenses.filter((e) => e.count === 0).map((e) => e.category_name);
+  const nothingUnder = r.expenses.filter((e) => !hasLine(e)).map((e) => e.category_name);
   const complete = [
     ...(missingSpending(r).length === 0 ? [`The first recorded expense is dated ${formatReportDate(r.first_expense_on)}.`] : []),
     // with nothing spent at all the statement says so itself; category names have commas in them ("Water, power and internet")
@@ -184,6 +196,7 @@ export function reportNotes(r: ApiIncomeExpenditure, country: string): ReportNot
       lead: "Unpaid fees are not income.",
       text: `${unpaid.amount_minor === 0 ? "Nothing is owed on the invoices" : `${formatMoney(unpaid.amount_minor, country)} is still owed on ${countOf(unpaid.invoices, "invoice")}`} for ${whoseInvoices(r, unpaid.terms)}, as of ${formatReportDate(unpaid.as_of)}.`,
     }]),
+    ...(r.total_budget_minor === null ? [] : [{ lead: "The budget is what the school means to spend in the whole year.", text: unbudgetedNote(r.expenses, country) ?? "" }]),
     {
       lead: "Money counts on the day it was paid, whichever term it was for.",
       text: r.academic_year_label === null ? "The first and the last day are both included."

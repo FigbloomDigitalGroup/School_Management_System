@@ -10101,6 +10101,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/expense-budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The expense budget of an academic year, beside what was spent
+         * @description One amount for each expense category in the academic year, with what the live expenses of the year's own days come to under it (its holidays included): the figures of the income and expenditure report for the same year. A budget is a plan: it stops no expense. Permission: `resource.expense.read` (school administrators and holders of the Fees admin area).
+         */
+        get: operations["financeGetExpenseBudget"];
+        /**
+         * Set, change or take away the budget of expense categories for an academic year
+         * @description Only the categories named change; the others keep their budget, so two people who work on different categories do not undo each other's. `amount_minor` may be 0 (nothing is to be spent); `null` takes the budget of the category away. An archived category may be named too. Safe to repeat: an amount that is already so changes nothing. 404: the year, or one of the categories, does not exist; nothing is changed then. Permission: `resource.expense.write` (school administrators and holders of the Fees admin area).
+         */
+        put: operations["financeSetExpenseBudget"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/finance/periods": {
         parameters: {
             query?: never;
@@ -17397,6 +17421,45 @@ export interface components {
             count: number;
             /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
             amount_minor: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. What the school means to spend under it in the academic year. Null when it has not said, and for a period that is not a whole academic year. */
+            budget_minor: number | null;
+        };
+        FinanceExpenseBudget: {
+            /** Format: uuid */
+            academic_year_id: string;
+            academic_year_label: string;
+            /**
+             * Format: date
+             * @description The year's own first day: what was spent is counted from it.
+             */
+            from: string;
+            /**
+             * Format: date
+             * @description The year's own last day.
+             */
+            to: string;
+            /** @description A line per category, in the school's own order: every category that takes expenses now, with or without a budget, and an archived one that has a budget or expenses in the year. */
+            categories: components["schemas"]["FinanceExpenseCategoryTotal"][];
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. Under every category, also those with no budget. */
+            total_spent_minor: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. Null when no category has a budget. */
+            total_budget_minor: number | null;
+            /**
+             * Format: date-time
+             * @description When a budget of this year was last set, changed or taken away. Null when none ever was.
+             */
+            changed_at: string | null;
+            /** @description Who did that: their name on the staff list, else on their account. */
+            changed_by_name: string | null;
+        };
+        FinanceSetExpenseBudgetRequest: {
+            /** Format: uuid */
+            academic_year_id: string;
+            amounts: {
+                /** Format: uuid */
+                category_id: string;
+                amount_minor: number | null;
+            }[];
         };
         /** @description What families still owe on the invoices of a period's terms. */
         FinanceUnpaidFees: {
@@ -17446,10 +17509,12 @@ export interface components {
             other_income: components["schemas"]["FinanceCountedMoney"];
             /** @description Money in minor units (cents; 100 = KES 1). Never a float. Fee payments and other income. */
             total_income_minor: number;
-            /** @description A line per category, in the school's own order: every category that takes expenses now, also with nothing under it, and an archived one that has expenses in the period. */
+            /** @description A line per category, in the school's own order: every category that takes expenses now, also with nothing under it, and an archived one that has expenses in the period or, for a whole year, a budget. */
             expenses: components["schemas"]["FinanceExpenseCategoryTotal"][];
             /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
             total_spent_minor: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. What the school means to spend in the academic year. Null for a term and for two days, and when no category has a budget. */
+            total_budget_minor: number | null;
             /** @description Money in minor units (cents; 100 = KES 1). Never a float. Total income less total spent: negative when more was spent than came in. */
             left_over_minor: number;
             /**
@@ -42256,6 +42321,74 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    financeGetExpenseBudget: {
+        parameters: {
+            query: {
+                academic_year_id: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        expense_budget: components["schemas"]["FinanceExpenseBudget"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    financeSetExpenseBudget: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinanceSetExpenseBudgetRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        expense_budget: components["schemas"]["FinanceExpenseBudget"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     financeListPeriods: {

@@ -28,12 +28,12 @@ const report = (o: Partial<ApiIncomeExpenditure> = {}): ApiIncomeExpenditure => 
   other_income: { count: 3, amount_minor: 6_500_050 },
   total_income_minor: 191_000_050,
   expenses: [
-    { category_id: "c1", category_name: "Salaries", archived: false, count: 2, amount_minor: 98_000_000 },
-    { category_id: "c2", category_name: "Food", archived: false, count: 9, amount_minor: 31_240_000 },
-    { category_id: "c3", category_name: "Water, power and internet", archived: false, count: 0, amount_minor: 0 },
-    { category_id: "c4", category_name: "Rent", archived: false, count: 0, amount_minor: 0 },
+    { category_id: "c1", category_name: "Salaries", archived: false, count: 2, amount_minor: 98_000_000, budget_minor: null },
+    { category_id: "c2", category_name: "Food", archived: false, count: 9, amount_minor: 31_240_000, budget_minor: null },
+    { category_id: "c3", category_name: "Water, power and internet", archived: false, count: 0, amount_minor: 0, budget_minor: null },
+    { category_id: "c4", category_name: "Rent", archived: false, count: 0, amount_minor: 0, budget_minor: null },
   ],
-  total_spent_minor: 129_240_000, left_over_minor: 61_760_050, first_expense_on: "2026-08-20",
+  total_spent_minor: 129_240_000, total_budget_minor: null, left_over_minor: 61_760_050, first_expense_on: "2026-08-20",
   unpaid_fees: { as_of: TODAY, invoices: 37, amount_minor: 21_300_000, terms: [{ term_id: "t3", label: "Term 3", academic_year_label: "2026", amount_minor: 21_300_000 }] },
   ...o,
 });
@@ -126,7 +126,7 @@ describe("the statement", () => {
     const opened = (path: string | null) => {
       expect(path).toMatch(/^admin\/expenses\?/);
       const tab = tabFrom(query(path));
-      return [tab, tab === "categories" ? null : apiFilterOf(tab, filtersFrom(query(path)), TODAY)];
+      return [tab, tab === "spending" || tab === "income" ? apiFilterOf(tab, filtersFrom(query(path)), TODAY) : null];
     };
     expect(opened(other!.opens)).toEqual(["income", { from: "2026-08-24", to: "2026-10-23", cancelled: false }]);
     expect(opened(spendingLines(report())[1]!.opens)).toEqual(["spending", { from: "2026-08-24", to: "2026-10-23", categoryId: "c2", cancelled: false }]);
@@ -186,6 +186,62 @@ describe("the statement", () => {
     const table = text(renderToStaticMarkup(createElement(ReportTable<ReturnType<typeof incomeLines>[number]>, { spec, rowKey: (l) => l.key, empty: { title: "None" } })));
     expect(table).toContain("No spending recorded");
     expect(table).toContain("Left over");
+  });
+});
+
+describe("the budget on the year's statement", () => {
+  // the year 2026: salaries as planned, food over its budget, nothing spent on water yet, rent paid with no budget, and nothing at all under Repairs
+  const inYear = (o: Partial<ApiIncomeExpenditure> = {}) => report({
+    term_id: null, term_label: null, from: "2026-01-01", to: "2026-12-31",
+    expenses: [
+      { category_id: "c1", category_name: "Salaries", archived: false, count: 2, amount_minor: 98_000_000, budget_minor: 98_000_000 },
+      { category_id: "c2", category_name: "Food", archived: false, count: 9, amount_minor: 31_240_000, budget_minor: 30_000_000 },
+      { category_id: "c3", category_name: "Water, power and internet", archived: false, count: 0, amount_minor: 0, budget_minor: 5_000_000 },
+      { category_id: "c4", category_name: "Rent", archived: false, count: 1, amount_minor: 4_000_000, budget_minor: null },
+      { category_id: "c5", category_name: "Repairs", archived: false, count: 0, amount_minor: 0, budget_minor: null },
+    ],
+    total_budget_minor: 133_000_000, total_spent_minor: 133_240_000, left_over_minor: 57_760_050, ...o,
+  });
+
+  it("has a column of its own beside what was spent, with a line for a category that is only planned", () => {
+    const lines = reportCsv(statementSpec(inYear(), "KE"), "Part").trimEnd().split("\r\n");
+    const cell = (minor: number) => `"${money(minor)}"`;
+    expect(lines.map((l) => l.replace(String.fromCharCode(0xfeff), ""))).toEqual([
+      "Part,Item,Entries,Budget,Amount",
+      `Income,Fee payments received,412,,${cell(184_500_000)}`,
+      `Income,Other income,3,,${cell(6_500_050)}`,
+      `Income,Total income,,,${cell(191_000_050)}`,
+      `Spending,Salaries,2,${cell(98_000_000)},${cell(98_000_000)}`,
+      `Spending,Food,9,${cell(30_000_000)},${cell(31_240_000)}`,
+      `Spending,"Water, power and internet",0,${cell(5_000_000)},${money(0)}`,
+      `Spending,Rent,1,—,${cell(4_000_000)}`,
+      `Spending,Total spent,,${cell(133_000_000)},${cell(133_240_000)}`,
+      `,Left over,,,${cell(57_760_050)}`,
+    ]);
+    expect(spendingLines(inYear()).map((l) => l.opens === null)).toEqual([false, false, true, false]);
+  });
+
+  it("is explained, with what went out under categories that have none, and only what has no line is said to have nothing", () => {
+    expect(noteText(inYear(), "The budget is")).toBe(`${money(4_000_000)} was spent under Rent, which has no budget.`);
+    expect(noteText(inYear(), "It is only as complete")).toBe("Nothing is recorded in this period under: Repairs.");
+    const all = inYear({ expenses: inYear().expenses.filter((e) => e.budget_minor !== null) });
+    expect(noteText(all, "The budget is")).toBe("");
+    expect(statementSpec(all, "KE").notes).toContain("The budget is what the school means to spend in the whole year.");
+  });
+
+  it("is a budget of nothing at 0, and is left out when the year has none", () => {
+    expect(statementSpec(inYear({ total_budget_minor: 0 }), "KE").columns.map((c) => c.header)).toEqual(["Item", "Entries", "Budget", "Amount"]);
+    const none = inYear({ total_budget_minor: null, expenses: inYear().expenses.map((e) => ({ ...e, budget_minor: null })) });
+    expect(statementSpec(none, "KE").columns.map((c) => c.header)).toEqual(["Item", "Entries", "Amount"]);
+    expect(noteText(none, "The budget is")).toBeUndefined();
+    expect(spendingLines(none).map((l) => l.label)).toEqual(["Salaries", "Food", "Rent"]);
+  });
+
+  it("prints with the budget beside the amount", () => {
+    const sheet = text(renderToStaticMarkup(createElement(ReportSheet<ReturnType<typeof incomeLines>[number]>, { spec: statementSpec(inYear(), "KE"), schoolName: "Kijani Ridge", printedOn: "25 December 2026" })));
+    expect(sheet).toContain(`Food 9 ${money(30_000_000)} ${money(31_240_000)}`);
+    expect(sheet).toContain(`Total spent ${money(133_000_000)} ${money(133_240_000)}`);
+    expect(sheet).toContain("The budget is what the school means to spend in the whole year.");
   });
 });
 

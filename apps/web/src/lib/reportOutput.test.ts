@@ -78,11 +78,14 @@ describe("a statement (a report with a closing line)", () => {
     const sheet = renderToStaticMarkup(createElement(ReportSheet<Row>, { spec: statement, schoolName: "S", printedOn: "d" }));
     const order = ["Total spent", "Left over", "Left over is not the bank balance.", "Fees are one line."].map((t) => sheet.indexOf(t));
     expect(order.every((at, i) => at > (order[i - 1] ?? 0))).toBe(true);
+    // its two parts and its last line are three tables whose columns stand under each other
+    expect(sheet.match(/<table [^>]*table-fixed/g)).toHaveLength(3);
   });
 
   it("changes nothing for a report without one", () => {
     const sheet = renderToStaticMarkup(createElement(ReportSheet<Row>, { spec, schoolName: "S", printedOn: "d" }));
     expect(sheet.match(/<table/g)).toHaveLength(2);
+    expect(sheet).not.toContain("table-fixed");
     expect(reportCsv(spec, "Class")).not.toContain("1 learner");
   });
 });

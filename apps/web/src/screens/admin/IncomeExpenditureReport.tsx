@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import { Link } from "react-router-dom";
 import { apiFinancePeriods, apiIncomeExpenditure, today as schoolToday } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { ReportActions } from "../../components/report/ReportActions";
@@ -13,15 +12,13 @@ import { StatRow } from "../../components/ui/StatCard";
 import { useAddressState } from "../../lib/addressState";
 import { useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
+import { EntriesLink } from "./EntriesLink";
 import { expensesKey } from "./ExpensesView";
 import { countOf } from "./financeReportText";
 import {
   askFor, choiceFrom, choiceParams, daysProblem, missingSpending, periodName, periodOfValue, periodOptions, periodValue, reportNotes, shownPeriod, signedMoney, statementSpec,
   type StatementLine,
 } from "./IncomeExpenditureReportView";
-
-/** A line that opens its entries is drawn as a learner's name that opens their card is (LearnerName). */
-const OPENS = "font-medium text-forest underline decoration-[#9DB5A6] decoration-dotted underline-offset-[3px] hover:decoration-current hover:decoration-solid focus-visible:decoration-solid";
 
 /**
  * Income and expenditure (admin/income-expenditure): what came in, what was spent and what is left over in a term, a year or between two days, on
@@ -51,7 +48,7 @@ export function IncomeExpenditureReport() {
     if (!report) return null;
     const s = statementSpec(report, country);
     // on the screen a line opens its entries; the sheet and the CSV keep the plain name
-    const line = (l: StatementLine) => (l.opens ? <Link to={`/s/${tenant.slug}/${l.opens}`} className={OPENS}>{l.label}</Link> : l.label);
+    const line = (l: StatementLine) => <EntriesLink to={l.opens && `/s/${tenant.slug}/${l.opens}`}>{l.label}</EntriesLink>;
     return { ...s, columns: s.columns.map((c) => (c.key === "line" ? { ...c, render: line } : c)) };
   }, [report, country, tenant.slug]);
 
@@ -124,7 +121,8 @@ export function IncomeExpenditureReport() {
                 },
               ]}
             />
-            <ReportTable spec={spec} rowKey={(l) => l.key} empty={{ title: "Nothing to show" }} minWidth="0" />
+            {/* three columns fit a phone; with the budget beside the amount the table scrolls sideways there */}
+            <ReportTable spec={spec} rowKey={(l) => l.key} empty={{ title: "Nothing to show" }} minWidth={report.total_budget_minor === null ? "0" : "520px"} />
             <section aria-label="About these figures" className="grid gap-1.5 text-[12.5px] leading-relaxed text-ink-muted">
               {reportNotes(report, country).map((n) => <p key={n.lead}><b className="font-semibold text-ink">{n.lead}</b> {n.text}</p>)}
             </section>

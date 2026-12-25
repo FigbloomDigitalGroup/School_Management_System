@@ -162,6 +162,7 @@ export type SecurityEventType =
   | "finance.expense_category.updated"
   | "finance.expense_category.archived"
   | "finance.expense_category.restored"
+  | "finance.expense_budget.changed" // migration 214; detail: the year, and for each category the amount it had and the one it has now
   | "finance.payment.recorded"
   | "finance.payment.overpaid" // historical: before the overpayment policy a payment could credit beyond the total
   | "finance.payment.unapplied"

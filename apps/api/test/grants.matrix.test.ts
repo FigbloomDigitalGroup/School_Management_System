@@ -114,6 +114,8 @@ const EXPECTED: Record<string, string[]> = {
   finance_expense_categories: ["INSERT", "SELECT"],
   finance_expenses: ["INSERT", "SELECT"],
   finance_other_income: ["INSERT", "SELECT"],
+  // Migration 214 (the expense budget): an amount is set, changed or emptied (column-level UPDATE below); the row stays, to say who changed it last.
+  finance_expense_budgets: ["INSERT", "SELECT"],
   finance_invoice_adjustments: ["INSERT", "SELECT"],
   finance_payments: ["INSERT", "SELECT"],
   finance_mpesa_events: ["INSERT", "SELECT"],
@@ -301,6 +303,8 @@ const EXPECTED_FINANCE_UPDATE_COLUMNS: Record<"figbloom_app" | "figbloom_worker"
     finance_expense_categories: ["archived_at", "name", "sort_order"],
     finance_expenses: ["amount_minor", "category_id", "method", "note", "payee", "reference", "spent_on", "updated_by", "void_reason", "voided_at", "voided_by"],
     finance_other_income: ["amount_minor", "method", "note", "received_on", "reference", "source", "updated_by", "void_reason", "voided_at", "voided_by"],
+    // Migration 214: the amount, and who changed it when. The year, the category and who set it first never change.
+    finance_expense_budgets: ["amount_minor", "updated_at", "updated_by"],
     finance_payments: ["checkout_request_id", "completed_at", "failure_reason", "merchant_request_id", "mpesa_receipt", "status", "updated_at"],
     // Migration 161 also grants UPDATE (storage_object_id) here. NOT BLESSED: no code writes it, INSERT already covers a link at creation,
     // and finance_payment_proofs_guard refuses any change outside these five columns, so the grant can only ever be refused. This test is
@@ -343,6 +347,7 @@ const FINANCE_NEVER_UPDATABLE: Array<[string, string[]]> = [
   ["finance_expense_categories", ["id", "tenant_id", "created_by", "created_at", "updated_at"]],
   ["finance_expenses", ["id", "tenant_id", "created_by", "created_at", "updated_at"]],
   ["finance_other_income", ["id", "tenant_id", "created_by", "created_at", "updated_at"]],
+  ["finance_expense_budgets", ["id", "tenant_id", "academic_year_id", "category_id", "created_by", "created_at"]],
   ["jobs", ["tenant_id", "job_type", "payload", "idempotency_key", "enqueued_by_user_id", "attempts", "cancel_reason", "status", "leased_by", "lease_expires_at", "run_after", "last_error_code", "finished_at"]],
 ];
 
