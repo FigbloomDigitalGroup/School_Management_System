@@ -26,6 +26,16 @@ export interface LearnerStatementData {
 
 const forbidden = (err: unknown) => isApiError(err) && err.code === "forbidden";
 
+/** The school's current term, or null when it has none or this account may not read the academic calendar (someone with the Fees area only). */
+export async function fetchCurrentTerm(tenantId: string) {
+  try {
+    return (await listAcademicTerms(tenantId)).find((t) => t.is_current) ?? null;
+  } catch (err) {
+    if (forbidden(err)) return null;
+    throw err;
+  }
+}
+
 /** A few reads at a time, not all at once: a learner who has been at the school for years has dozens of invoices. */
 async function inGroups<T, R>(items: readonly T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];

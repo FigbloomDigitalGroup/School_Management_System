@@ -32,7 +32,7 @@ export const PAGE_ABOUT: Record<string, string> = {
   "admin/materials": "Notes, worksheets and videos shared with classes.",
   "admin/report-cards": "Build, check, sign and send each learner's report card for a term.",
   "admin/fees": "Fee items per term, billing learners (one invoice each), recording cash, bank, cheque and M-Pesa payments, checking parents' proofs of payment, and receipts.",
-  "admin/expenses": "What the school pays out, and the money it receives that is not fees. Record an expense with its date, category, amount, who was paid and how; correct one, or cancel it with a reason; record other income such as a grant, a donation or hall hire; rename, add or archive the expense categories. Fee payments are recorded on the Fees page, never here.",
+  "admin/expenses": "What the school pays out, and the money it receives that is not fees. Record an expense with its date, category, amount, who was paid and how; correct one, or cancel it with a reason; record other income such as a grant, a donation or hall hire; rename, add or archive the expense categories; open Income and expenditure for what came in, what was spent and what is left over in a term, a year or between two days. Fee payments are recorded on the Fees page, never here.",
   "admin/study-helper": "Who has the Bloom study helper for learners, and how much it is used.",
   "admin/announcements": "Announcements to the whole school, a class or parents. In the app always; SMS only when it can't wait.",
   "admin/sms": "Text messages: how many texts the school has used and has left this month, and the log of every text sent to parents (announcements, fee invoices, sign-in invitations) with its status.",

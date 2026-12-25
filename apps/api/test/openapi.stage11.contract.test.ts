@@ -76,7 +76,7 @@ describe("Stage 11 OpenAPI static contract", () => {
       }
     }
     expect(bad).toEqual([]);
-    expect(financeOps().length).toBe(96); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run) + uniform orders (migration 191: list, set a learner's, bill now, cancel) + fee discounts (migration 198: give one, the report) + take a fee off invoices (migration 205: preview, run) + edit a fee on an invoice (migration 209) + put a fee back (migration 210) + expenses and other income (migration 213: categories list/add/change, expenses list/record/correct/cancel, other income list/record/correct/cancel)
+    expect(financeOps().length).toBe(98); // 44 + FIG-1883 arrears carry-forward & bulk import + the school's own M-Pesa connection (get, put, delete, test) + the fee structure (migration 183: categories, fees, choices, billing preview, billed report) + transport fare bands (migration 184: list, create, change) + the transport report + uniform (migration 186: price list get/post/patch, sales list/sell/void, report) + the activities report + add missed fees (migration 195: preview, run) + uniform orders (migration 191: list, set a learner's, bill now, cancel) + fee discounts (migration 198: give one, the report) + take a fee off invoices (migration 205: preview, run) + edit a fee on an invoice (migration 209) + put a fee back (migration 210) + expenses and other income (migration 213: categories list/add/change, expenses list/record/correct/cancel, other income list/record/correct/cancel) + the income and expenditure report and the periods it is chosen from
     expect(spec.paths["/v1/mpesa/callback"].post["x-figbloom-authz"]).toBe("public");
   });
 
@@ -323,6 +323,15 @@ describe("Stage 11 OpenAPI runtime conformance", () => {
     const grant = (await call("POST", `${F}/other-income`, v, { received_on: "2026-01-06", source: "Contract foundation", amount_minor: 5_000_000, method: "bank" })).other_income_entry.id as string;
     await call("PATCH", `${F}/other-income/{incomeId}`, { ...v, incomeId: grant }, { reference: "CT-2" });
     expect((await call("GET", `${F}/other-income`, v, undefined, "?from=2026-01-01&to=2026-01-31")).totals).toEqual({ count: 1, amount_minor: 5_000_000, voided_count: 0 });
+    // the income and expenditure report: a period from its own list, by the term, the year and two days
+    const periods = (await call("GET", `${F}/periods`, v)).academic_years as Json[];
+    expect(periods.flatMap((y) => y.terms).map((t: Json) => t.id)).toContain(v.termId);
+    const inYear = periods.find((y) => y.terms.some((t: Json) => t.id === v.termId))!;
+    for (const query of [`?term_id=${v.termId}`, `?academic_year_id=${inYear.id}`, "?from=2026-01-01&to=2026-01-31"]) {
+      const r = (await call("GET", `${F}/reports/income-and-expenditure`, v, undefined, query)).income_and_expenditure_report;
+      expect(r.left_over_minor).toBe(r.total_income_minor - r.total_spent_minor);
+    }
+    expect((await call("GET", `${F}/reports/income-and-expenditure`, v, undefined, "?from=2026-01-01&to=2026-01-31")).income_and_expenditure_report.other_income).toEqual({ count: 1, amount_minor: 5_000_000 });
     await call("POST", `${F}/other-income/{incomeId}/void`, { ...v, incomeId: grant }, { reason: "Recorded twice" });
 
     await call("GET", `${F}/ai-helper/settings`, v);

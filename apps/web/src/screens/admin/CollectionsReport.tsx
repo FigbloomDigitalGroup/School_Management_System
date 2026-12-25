@@ -1,15 +1,16 @@
-import { useMemo, useState } from "react";
-import { formatMoney, listAcademicTerms, today } from "@figbloom/shared";
+import { useMemo } from "react";
+import { formatMoney, today } from "@figbloom/shared";
 import { PageHead } from "../../components/ConsoleShell";
 import { ReportActions } from "../../components/report/ReportActions";
 import { ReportTable } from "../../components/report/ReportTable";
 import { StatRow } from "../../components/ui/StatCard";
 import { SectionError } from "../../components/ui/SectionError";
 import { TableSkeleton } from "../../components/ui/Skeleton";
+import { useAddressState } from "../../lib/addressState";
 import { useQuery } from "../../lib/queryCache";
 import { useTenantSession } from "../../lib/sessionContext";
-import { collectionsNote, collectionsSummarySpec, collectionsView, methodName, paymentsListSpec } from "./CollectionsReportView";
-import { fetchPaymentsReceived } from "./financeReportData";
+import { NO_DAYS, collectionsNote, collectionsSummarySpec, collectionsView, daysFrom, daysParams, methodName, paymentsListSpec } from "./CollectionsReportView";
+import { fetchCurrentTerm, fetchPaymentsReceived } from "./financeReportData";
 import { countOf, formatReportDate, readDay } from "./financeReportText";
 import { useReportsBack } from "../../components/report/reportsBack";
 
@@ -19,26 +20,26 @@ const DATE_INPUT = "rounded-md border border-[#D3DAD5] bg-white px-2.5 py-1.5 te
 
 /**
  * Collections report (admin/collections): the money received between two days, by day and by payment method (the cash-up sheet) and as a list of
- * every payment. The days start as this term to date and can be changed. Only payments that went through are counted, each on the school day
- * it was completed. Both sheets print and download on their own, from the same payments, so their totals agree (CollectionsReportView). Reading
- * needs the Finance read right; the API decides, and its refusal is shown as said.
+ * every payment. The days start as this term to date and can be changed; the days picked are in the address, so another report can open this one
+ * on its own. Only payments that went through are counted, each on the school day it was completed. Both sheets print and download on their own,
+ * from the same payments, so their totals agree (CollectionsReportView). Reading needs the Finance read right; the API decides, and its refusal
+ * is shown as said.
  */
 export function CollectionsReport() {
   const back = useReportsBack();
   const { tenant } = useTenantSession();
   const todayText = today();
-  const termsQ = useQuery(key(tenant.id, "terms"), () => listAcademicTerms(tenant.id), { staleTime: 60_000 });
-  const currentTerm = termsQ.data?.find((t) => t.is_current) ?? null;
+  const termQ = useQuery(key(tenant.id, "term"), () => fetchCurrentTerm(tenant.id), { staleTime: 60_000 });
+  const currentTerm = termQ.data;
 
-  const [fromInput, setFromInput] = useState<string | null>(null);
-  const [toInput, setToInput] = useState<string | null>(null);
-  // until a day is typed: this term from its first day, else from the first of the month; to today
-  const fromValue = fromInput ?? currentTerm?.starts_on ?? `${todayText.slice(0, 8)}01`;
-  const toValue = toInput ?? todayText;
+  const [picked, pick] = useAddressState(daysFrom, daysParams);
+  // until a day is picked: this term from its first day, else from the first of the month; to today
+  const fromValue = picked.from ?? currentTerm?.starts_on ?? `${todayText.slice(0, 8)}01`;
+  const toValue = picked.to ?? todayText;
   const from = readDay(fromValue);
   const to = readDay(toValue);
   const order = from !== null && to !== null && from > to ? "from-after-to" : null;
-  const ready = from !== null && to !== null && order === null && !termsQ.loading;
+  const ready = from !== null && to !== null && order === null && !termQ.loading;
 
   const dataQ = useQuery(ready ? key(tenant.id, "payments", from!, to!) : null, () => fetchPaymentsReceived(tenant.id, from!, to!), { staleTime: 0 });
   const view = useMemo(
@@ -48,10 +49,11 @@ export function CollectionsReport() {
   const summarySpec = useMemo(() => (view ? collectionsSummarySpec(view, tenant.country) : null), [view, tenant.country]);
   const listSpec = useMemo(() => (view ? paymentsListSpec(view, tenant.country) : null), [view, tenant.country]);
 
-  const error = termsQ.error ?? dataQ.error;
-  const loading = termsQ.loading || (ready && dataQ.loading);
+  const error = termQ.error ?? dataQ.error;
+  const loading = termQ.loading || (ready && dataQ.loading);
   const showing = !error && !loading && ready && view !== null && summarySpec !== null && listSpec !== null;
-  const whichTerm = fromInput === null && toInput === null && currentTerm ? ` (${currentTerm.label} so far)` : "";
+  const chosen = picked.from !== null || picked.to !== null;
+  const whichTerm = !chosen && currentTerm ? ` (${currentTerm.label} so far)` : "";
 
   return (
     <>
@@ -63,19 +65,19 @@ export function CollectionsReport() {
       />
 
       <div className="grid gap-4 px-7 py-6">
-        {error && <SectionError boxed what="load the payments" error={error} onRetry={() => { termsQ.retry(); dataQ.retry(); }} />}
+        {error && <SectionError boxed what="load the payments" error={error} onRetry={() => { termQ.retry(); dataQ.retry(); }} />}
 
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px]">
           <label className="flex items-center gap-2">
             <span className="font-semibold">From</span>
-            <input type="date" value={fromValue} onChange={(e) => setFromInput(e.target.value)} className={DATE_INPUT} />
+            <input type="date" value={fromValue} onChange={(e) => pick({ ...picked, from: e.target.value })} className={DATE_INPUT} />
           </label>
           <label className="flex items-center gap-2">
             <span className="font-semibold">To</span>
-            <input type="date" value={toValue} onChange={(e) => setToInput(e.target.value)} className={DATE_INPUT} />
+            <input type="date" value={toValue} onChange={(e) => pick({ ...picked, to: e.target.value })} className={DATE_INPUT} />
           </label>
-          {(fromInput !== null || toInput !== null) && (
-            <button type="button" className="font-semibold text-forest hover:underline" onClick={() => { setFromInput(null); setToInput(null); }}>
+          {chosen && (
+            <button type="button" className="font-semibold text-forest hover:underline" onClick={() => pick(NO_DAYS)}>
               {currentTerm ? "Back to this term so far" : "Reset the days"}
             </button>
           )}

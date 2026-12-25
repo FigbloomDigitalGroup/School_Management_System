@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { PageHead } from "../../components/ConsoleShell";
 import { Button } from "../../components/ui/Button";
 import { useAddressState } from "../../lib/addressState";
+import { useTenantSession } from "../../lib/sessionContext";
 import { ExpenseCategoriesPanel } from "./ExpenseCategoriesPanel";
 import { EntriesPanel } from "./ExpensesEntries";
 import { EXPENSES_TABS, WORDS, datesOnly, filtersFrom, paramsOf, tabFrom, type ExpensesTab, type ListFilters } from "./ExpensesView";
@@ -19,6 +21,7 @@ const writeShown = (shown: Shown): URLSearchParams => paramsOf(shown.tab, shown.
  * shown as said. The tab and the filters are in the address, so a reload keeps them and another page can link to the entries behind a figure.
  */
 export function Expenses() {
+  const { tenant } = useTenantSession();
   const [{ tab, filters }, show] = useAddressState(readShown, writeShown);
   // the window for a new expense, a new entry or a new category: its button is up here, the window belongs to the tab
   const [adding, setAdding] = useState(false);
@@ -34,7 +37,15 @@ export function Expenses() {
         eyebrow="Finance"
         title="Expenses"
         blurb="What the school pays out, and the money it receives that is not fees."
-        actions={<Button variant="accent" onClick={() => setAdding(true)}>{tab === "categories" ? "Add category" : WORDS[tab].record}</Button>}
+        actions={
+          <>
+            {/* someone with only the Fees area cannot open School reports, where the report is listed too */}
+            <Link to={`/s/${tenant.slug}/admin/income-expenditure`} className="rounded-md border border-[#D3DAD5] bg-white px-3.5 py-2 text-[12.5px] transition hover:bg-page">
+              Income and expenditure
+            </Link>
+            <Button variant="accent" onClick={() => setAdding(true)}>{tab === "categories" ? "Add category" : WORDS[tab].record}</Button>
+          </>
+        }
       />
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-7 py-6">

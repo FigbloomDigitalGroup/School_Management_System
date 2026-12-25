@@ -11,6 +11,16 @@ import { addDays, countOf, formatReportDate, paymentReference, schoolDateOf } fr
  * could not be applied; that part is counted as received here and named in the note, so the report never shows less cash than came in.
  */
 
+/** The two days as typed, or as another page's link names them (Income and expenditure opens this one on its own days). Null: not picked. */
+export interface PickedDays {
+  from: string | null;
+  to: string | null;
+}
+export const NO_DAYS: PickedDays = { from: null, to: null };
+export const daysFrom = (params: URLSearchParams): PickedDays => ({ from: params.get("from"), to: params.get("to") });
+export const daysParams = (days: PickedDays): URLSearchParams =>
+  new URLSearchParams(Object.entries(days).filter((d): d is [string, string] => d[1] !== null));
+
 export interface ReceivedPayment {
   id: string;
   invoiceId: string;

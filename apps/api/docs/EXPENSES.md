@@ -3,7 +3,8 @@
 What a school has paid out, and what it received besides fees. With the fee payments the system already holds, this is what the "Income and
 expenditure" report is made of.
 
-Plan approved by the owner on 25 Dec 2026. This document describes step 1 (the API). The later steps are listed at the end.
+Plan approved by the owner on 25 Dec 2026, in five steps. This document describes the API of steps 1 (expenses and other income) and 3 (the
+report). The later steps are listed at the end.
 
 ## Owner decisions (25 Dec 2026)
 
@@ -20,7 +21,7 @@ Plan approved by the owner on 25 Dec 2026. This document describes step 1 (the A
 
 | Code | Allows |
 |---|---|
-| `resource.expense.read` | the categories, the expenses and the other income |
+| `resource.expense.read` | the categories, the expenses, the other income and the periods; the report, together with `resource.finance.read` |
 | `resource.expense.write` | record, correct and cancel entries; add, rename, order, archive and restore categories |
 
 - `school_admin` and `super_admin` hold both through the role catalogue (migration 213).
@@ -80,13 +81,40 @@ Under `/v1/tenants/{tenantId}/finance`:
 | `POST /other-income` | record one |
 | `PATCH /other-income/{incomeId}` | correct one |
 | `POST /other-income/{incomeId}/void` | cancel one, with a reason |
+| `GET /periods` | the academic years, newest first, with their terms: names and dates |
+| `GET /reports/income-and-expenditure?term_id=` or `?academic_year_id=` or `?from=&to=` | the report |
 
 `totals` covers everything the filters match, not only the page: `count` and `amount_minor` are the live entries, `voided_count` the cancelled
 ones. `q` looks in who was paid (or where the money came from), the reference and the note; it is literal text, with no wildcards.
 
-## Not in this step
+## The income and expenditure report
 
-- The Expenses page (step 2), the Income and expenditure report (step 3), the budget (step 4), receipt photos (step 5).
+`src/modules/finance/incomeExpenditure.ts`. It stores nothing: it is worked out from the successful fee payments, the other income and the
+expenses each time it is asked for, so a correction or a cancellation is in it at once.
+
+- **The period** is exactly one of a term, an academic year or two days, first and last included. A year is taken by its own dates, so it
+  includes the holidays; a term does not.
+- **Fee payments** (`fee_payments`) are every payment that went through, whole, on the day it was completed by the school's calendar
+  (`tenants.timezone`). That is the rule of the Collections report, and both come to the same for the same days. They are one figure: a
+  payment settles an invoice, and nothing says which fee on it was paid.
+- **Other income** and **expenses** are the entries of those days that are not cancelled. `expenses` has a line for every category in use,
+  also with nothing under it, and for an archived one only when it has expenses in the period. A category shows its name of today.
+- `left_over_minor` is the income less the spending; it is negative when more was spent. It is not the bank balance: opening balances, loans
+  and bills not yet paid are not in the system.
+- `first_expense_on` is the day of the school's earliest expense, whatever the period. The page warns when it is after the first day of the
+  period, so months with nothing recorded are not taken for months with nothing spent.
+- `unpaid_fees` is what is still owed on the invoices of the period's terms (for two days: of the terms they touch) by the rule of the Fee
+  balances report: billed less paid, never below nothing, cancelled invoices left out. It is as of today, not as of the end of the period, and
+  is in no total. Null when the period touches no term.
+
+The report needs both `resource.expense.read` and `resource.finance.read`, since it adds up what each of them protects. `GET /periods` exists
+because a bursar with only the Fees area may not read the academic calendar (`resource.academics.read`); it gives names and dates and nothing
+else, without archived terms.
+
+## Not built yet
+
+- The budget (step 4) and receipt photos (step 5). The pages of steps 2 and 3 are in `apps/web/src/screens/admin` (`Expenses.tsx`,
+  `IncomeExpenditureReport.tsx`).
 - Not planned for the first release: supplier bills not yet paid, approvals, the phone app, importing old expenses from a spreadsheet,
   provisions, eTIMS, a ledger or a balance sheet.
 - Closing a period. An entry of a past month can be corrected or cancelled at any time, so a report printed again later may differ.

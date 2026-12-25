@@ -4,8 +4,8 @@ import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } fro
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { ApiError, userMessage } from "./errors";
 import {
-  MONEY_ENTRIES_PER_PAGE, apiCancelExpense, apiCancelOtherIncome, apiCreateExpenseCategory, apiExpensesPage, apiListExpenseCategories, apiOtherIncomePage, apiRecordExpense,
-  apiRecordOtherIncome, apiUpdateExpense, apiUpdateExpenseCategory, apiUpdateOtherIncome, cancelReasonProblem, expensesRefusalText,
+  MONEY_ENTRIES_PER_PAGE, apiCancelExpense, apiCancelOtherIncome, apiCreateExpenseCategory, apiExpensesPage, apiFinancePeriods, apiIncomeExpenditure, apiListExpenseCategories,
+  apiOtherIncomePage, apiRecordExpense, apiRecordOtherIncome, apiUpdateExpense, apiUpdateExpenseCategory, apiUpdateOtherIncome, cancelReasonProblem, expensesRefusalText,
 } from "./expensesApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
@@ -150,6 +150,32 @@ describe("one entry", () => {
   });
 });
 
+describe("the income and expenditure report", () => {
+  const R = `GET ${F}/reports/income-and-expenditure`;
+  const answer = { from: "2026-08-24", to: "2026-10-23", total_income_minor: 900, left_over_minor: -100 };
+
+  it("asks for a term, a year or two days by the one name each has, and hands the answer over as it is", async () => {
+    boot({ [R]: { body: { income_and_expenditure_report: answer } } });
+    expect(await apiIncomeExpenditure({ termId: CAT })).toEqual(answer);
+    await apiIncomeExpenditure({ academicYearId: EXP });
+    await apiIncomeExpenditure({ from: "2026-08-24", to: "2026-10-23" });
+    expect(api.callsTo(R).map((c) => Object.fromEntries(c.query))).toEqual([{ term_id: CAT }, { academic_year_id: EXP }, { from: "2026-08-24", to: "2026-10-23" }]);
+  });
+
+  it("reads the years and terms to choose from, of the school named or the one signed in to", async () => {
+    const years = [{ id: "y", label: "2026", starts_on: "2026-01-01", ends_on: "2026-12-31", is_current: true, terms: [] }];
+    boot({ [`GET ${F}/periods`]: { body: { academic_years: years } }, [`GET /v1/tenants/${OTHER}/finance/periods`]: { body: { academic_years: [] } } });
+    expect(await apiFinancePeriods()).toEqual(years);
+    expect(await apiFinancePeriods(OTHER)).toEqual([]);
+  });
+
+  it("says a refusal in words", async () => {
+    boot({ [R]: refused("forbidden", 403, "Missing permission"), [`GET ${F}/periods`]: refused("forbidden", 403, "Missing permission") });
+    await expect(apiIncomeExpenditure({ termId: CAT })).rejects.toThrow("Ask someone who manages Fees");
+    await expect(apiFinancePeriods()).rejects.toThrow("Ask someone who manages Fees");
+  });
+});
+
 describe("a refusal in words", () => {
   const err = (code: "forbidden" | "idempotency_key_reused" | "not_found" | "conflict" | "validation_error", message: string) => new ApiError({ status: 400, code, message });
 
@@ -170,6 +196,8 @@ describe("a refusal in words", () => {
     expect(expensesRefusalText(err("not_found", "Expense category not found"))).toMatch(/^That category/);
     expect(expensesRefusalText(err("not_found", "Expense not found"))).toMatch(/^That entry/);
     expect(expensesRefusalText(err("not_found", "Other income entry not found"))).toMatch(/^That entry/);
+    expect(expensesRefusalText(err("not_found", "Term not found"))).toMatch(/^That term or year/);
+    expect(expensesRefusalText(err("not_found", "Academic year not found"))).toMatch(/^That term or year/);
   });
 
   it("leaves the API's own sentences, a dropped connection and anything else as they are", async () => {

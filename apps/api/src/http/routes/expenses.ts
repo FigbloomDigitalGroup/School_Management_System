@@ -14,6 +14,7 @@ import {
   updateExpenseCategory,
   voidExpense,
 } from "../../modules/finance/expenses.js";
+import { incomeExpenditureReport, listFinancePeriods, type ReportPeriod } from "../../modules/finance/incomeExpenditure.js";
 import { ENTRY_METHODS, MAX_NOTE, MAX_PARTY, MAX_REFERENCE, type EntryFilters } from "../../modules/finance/moneyEntries.js";
 import { getOtherIncome, listOtherIncome, recordOtherIncome, updateOtherIncome, voidOtherIncome } from "../../modules/finance/otherIncome.js";
 import { calendarDateString } from "../schemas.js";
@@ -22,8 +23,8 @@ import { assertUuid, inTenant, optionalBool, optionalUuid, pageFrom } from "../r
 import { parseOrThrow } from "../validation.js";
 
 /**
- * Expenses and other income (docs/EXPENSES.md, migration 213): what the school has paid out, what it received besides fees, and the expense
- * categories. Their own permissions, `resource.expense.read` and `resource.expense.write`: the school's administrators and holders of the
+ * Expenses and other income (docs/EXPENSES.md, migration 213): what the school has paid out, what it received besides fees, the expense
+ * categories, and the income and expenditure report made of them and the fee payments. Their own permissions, `resource.expense.read` and `resource.expense.write`: the school's administrators and holders of the
  * Fees area (the bursar) have both; teachers, other staff, parents and students have neither. Registered next to the finance routes.
  */
 
@@ -102,17 +103,32 @@ const P = "/v1/tenants/:tenantId/finance";
 const READ = "resource.expense.read" as const;
 const WRITE = "resource.expense.write" as const;
 
+function optionalDay(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const parsed = calendarDateString.safeParse(value);
+  if (!parsed.success) throw validationError(`${field} must be a calendar date (YYYY-MM-DD)`);
+  return parsed.data;
+}
+
 /** The filters both lists take: `from`, `to`, `method`, `q` and `voided`. */
 function entryFilters(q: Record<string, unknown>): EntryFilters {
-  const day = (value: unknown, field: string): string | undefined => {
-    if (value === undefined || value === null || value === "") return undefined;
-    const parsed = calendarDateString.safeParse(value);
-    if (!parsed.success) throw validationError(`${field} must be a calendar date (YYYY-MM-DD)`);
-    return parsed.data;
-  };
   const method = q.method === undefined || q.method === "" ? undefined : Method.safeParse(q.method);
   if (method && !method.success) throw validationError(`method must be one of ${ENTRY_METHODS.join(", ")}`);
-  return { from: day(q.from, "from"), to: day(q.to, "to"), method: method?.data, q: parseSearchTerm(q.q), voided: optionalBool(q.voided, "voided") };
+  return { from: optionalDay(q.from, "from"), to: optionalDay(q.to, "to"), method: method?.data, q: parseSearchTerm(q.q), voided: optionalBool(q.voided, "voided") };
+}
+
+/** What a report is asked for: `term_id`, or `academic_year_id`, or `from` with `to`. One of the three, never two that could disagree. */
+function reportPeriod(q: Record<string, unknown>): ReportPeriod {
+  const termId = optionalUuid(q.term_id, "term_id");
+  const academicYearId = optionalUuid(q.academic_year_id, "academic_year_id");
+  const from = optionalDay(q.from, "from");
+  const to = optionalDay(q.to, "to");
+  if ([termId, academicYearId, from ?? to].filter((v) => v !== undefined).length !== 1) throw validationError("Ask for one period: term_id, or academic_year_id, or from and to");
+  if (termId) return { termId };
+  if (academicYearId) return { academicYearId };
+  if (!from || !to) throw validationError("from and to are both required");
+  if (from > to) throw validationError("from must be on or before to");
+  return { from, to };
 }
 
 export async function registerExpensesRoutes(app: FastifyInstance, pool: AppPool): Promise<void> {
@@ -253,6 +269,25 @@ export async function registerExpensesRoutes(app: FastifyInstance, pool: AppPool
     return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       await requirePermission(tx, auth.authz, WRITE, { ip, deferAudit: true });
       return { other_income_entry: await voidOtherIncome(tx, { tenantId: params.tenantId, actorUserId: auth.user.id, incomeId: params.incomeId, reason: body.reason, ip }) };
+    });
+  });
+
+  // ------------------------------------------------------------------ income and expenditure
+  app.get(`${P}/periods`, async (request) => {
+    const params = request.params as { tenantId: string };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      await requirePermission(tx, auth.authz, READ, { ip, deferAudit: true });
+      return { academic_years: await listFinancePeriods(tx, params.tenantId) };
+    });
+  });
+
+  // It tells what families paid and still owe as well, so it takes the right to read those besides the right to read expenses.
+  app.get(`${P}/reports/income-and-expenditure`, async (request) => {
+    const params = request.params as { tenantId: string };
+    return inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      for (const code of [READ, "resource.finance.read"] as const) await requirePermission(tx, auth.authz, code, { ip, deferAudit: true });
+      const period = reportPeriod(request.query as Record<string, unknown>);
+      return { income_and_expenditure_report: await incomeExpenditureReport(tx, { tenantId: params.tenantId, period }) };
     });
   });
 }

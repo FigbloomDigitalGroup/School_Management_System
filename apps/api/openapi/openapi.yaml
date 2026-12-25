@@ -32811,6 +32811,130 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/tenants/{tenantId}/finance/periods:
+    get:
+      tags:
+        - finance
+      summary: The school's academic years and terms, to choose a report's period from
+      description: "Every academic year of the school, newest first, with its terms in order: names and dates. For an
+        account that keeps the school's money and may not read its academics (a bursar who holds only the Fees admin
+        area), which `GET .../academic-years` and `GET .../academic-terms` refuse. Archived terms are left out. Not
+        paged. Permission: `resource.expense.read`."
+      operationId: financeListPeriods
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - academic_years
+                properties:
+                  academic_years:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FinancePeriodYear"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/tenants/{tenantId}/finance/reports/income-and-expenditure:
+    get:
+      tags:
+        - finance
+      summary: "Income and expenditure: what came in, what was spent and what is left over between two days"
+      description: "Ask for exactly one period: `term_id`, or `academic_year_id` (its holidays included), or `from` with
+        `to`. Money counts on the day it moved, by the school's own calendar. `fee_payments` are the payments that went
+        through, whole, on the day they were completed: the same figure as the Collections report for the same days. It
+        is one figure, because a payment settles an invoice and nothing says which of its fees it paid for.
+        `other_income` and `expenses` are the live entries of `GET .../other-income` and `GET .../expenses` for the same
+        `from` and `to`: a cancelled entry is in no figure. `left_over_minor` is not a bank balance: it leaves out
+        opening balances, loans and bills not yet paid. `unpaid_fees` is given apart and is in no total. Nothing is
+        stored: the report is worked out each time. Permissions: `resource.expense.read` and `resource.finance.read`,
+        both (school administrators and holders of the Fees admin area)."
+      operationId: financeIncomeAndExpenditureReport
+      security:
+        - bearerAuth: []
+      x-figbloom-authz: permission
+      x-figbloom-permissions:
+        - resource.expense.read
+        - resource.finance.read
+      x-figbloom-tenantScope: path.tenantId
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: term_id
+          in: query
+          required: false
+          description: One term, by its own dates. Money that moved in the holidays is in no term.
+          schema:
+            type: string
+            format: uuid
+        - name: academic_year_id
+          in: query
+          required: false
+          description: One academic year, by its own dates.
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: false
+          description: First day (YYYY-MM-DD), inclusive. With `to`.
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: Last day (YYYY-MM-DD), inclusive. With `from`.
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - income_and_expenditure_report
+                properties:
+                  income_and_expenditure_report:
+                    $ref: "#/components/schemas/FinanceIncomeAndExpenditureReport"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/tenants/{tenantId}/learners/nemis-export:
     get:
       tags:
@@ -52880,6 +53004,217 @@ components:
               maxLength: 500
             - type: "null"
       additionalProperties: false
+    FinancePeriodTerm:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - label
+        - starts_on
+        - ends_on
+        - is_current
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+        starts_on:
+          type: string
+          format: date
+        ends_on:
+          type: string
+          format: date
+        is_current:
+          type: boolean
+    FinancePeriodYear:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - label
+        - starts_on
+        - ends_on
+        - is_current
+        - terms
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+        starts_on:
+          type: string
+          format: date
+        ends_on:
+          type: string
+          format: date
+        is_current:
+          type: boolean
+        terms:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinancePeriodTerm"
+    FinanceCountedMoney:
+      type: object
+      additionalProperties: false
+      required:
+        - count
+        - amount_minor
+      properties:
+        count:
+          type: integer
+          description: Payments or entries.
+        amount_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float.
+    FinanceExpenseCategoryTotal:
+      type: object
+      additionalProperties: false
+      required:
+        - category_id
+        - category_name
+        - archived
+        - count
+        - amount_minor
+      properties:
+        category_id:
+          type: string
+          format: uuid
+        category_name:
+          type: string
+          description: The category's name now.
+        archived:
+          type: boolean
+        count:
+          type: integer
+          description: Live expenses under it in the period.
+        amount_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float.
+    FinanceUnpaidFees:
+      type: object
+      additionalProperties: false
+      required:
+        - as_of
+        - invoices
+        - amount_minor
+        - terms
+      properties:
+        as_of:
+          type: string
+          format: date
+          description: "The school's today: this is what is owed now."
+        invoices:
+          type: integer
+          description: Live invoices with something left to pay.
+        amount_minor:
+          type: integer
+          description: "Money in minor units (cents; 100 = KES 1). Never a float. Billed less paid, never below nothing for an
+            invoice: the rule of the Fee balances report."
+        terms:
+          type: array
+          description: "The terms whose invoices are counted: the term asked for, the terms of the year, or the terms the two
+            days touch."
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - term_id
+              - label
+              - academic_year_label
+              - amount_minor
+            properties:
+              term_id:
+                type: string
+                format: uuid
+              label:
+                type: string
+              academic_year_label:
+                type: string
+              amount_minor:
+                type: integer
+                description: Money in minor units (cents; 100 = KES 1). Never a float.
+      description: What families still owe on the invoices of a period's terms.
+    FinanceIncomeAndExpenditureReport:
+      type: object
+      additionalProperties: false
+      required:
+        - from
+        - to
+        - term_id
+        - term_label
+        - academic_year_id
+        - academic_year_label
+        - fee_payments
+        - other_income
+        - total_income_minor
+        - expenses
+        - total_spent_minor
+        - left_over_minor
+        - first_expense_on
+        - unpaid_fees
+      properties:
+        from:
+          type: string
+          format: date
+          description: "The first day counted: the term's or the year's own first day, or the one asked for."
+        to:
+          type: string
+          format: date
+          description: The last day counted.
+        term_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+          description: Set when a term was asked for.
+        term_label:
+          type:
+            - string
+            - "null"
+        academic_year_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+          description: Set when a year, or a term of it, was asked for.
+        academic_year_label:
+          type:
+            - string
+            - "null"
+        fee_payments:
+          $ref: "#/components/schemas/FinanceCountedMoney"
+        other_income:
+          $ref: "#/components/schemas/FinanceCountedMoney"
+        total_income_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float. Fee payments and other income.
+        expenses:
+          type: array
+          description: "A line per category, in the school's own order: every category that takes expenses now, also with
+            nothing under it, and an archived one that has expenses in the period."
+          items:
+            $ref: "#/components/schemas/FinanceExpenseCategoryTotal"
+        total_spent_minor:
+          type: integer
+          description: Money in minor units (cents; 100 = KES 1). Never a float.
+        left_over_minor:
+          type: integer
+          description: "Money in minor units (cents; 100 = KES 1). Never a float. Total income less total spent: negative when
+            more was spent than came in."
+        first_expense_on:
+          type:
+            - string
+            - "null"
+          format: date
+          description: "The day of the school's earliest live expense, whatever the period asked for: spending before it was
+            never recorded. Null when the school has none."
+        unpaid_fees:
+          description: Null when the period touches no term.
+          anyOf:
+            - $ref: "#/components/schemas/FinanceUnpaidFees"
+            - type: "null"
     NemisLearnerRow:
       type: object
       required: [id, admission_no, full_name, upi_no, birth_cert_no, nemis_synced_at]

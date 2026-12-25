@@ -36,8 +36,15 @@ export interface ReportSpec<T> {
   groups: ReportGroup<T>[];
   /** A report-wide closing line (grand totals), one text per column. */
   totals?: string[];
+  /**
+   * For a statement: the line it ends with, under every group, in words of its own ("Left over"), one text per column. Its groups' totals and
+   * this line are what the report is about, so they are in the download too (a list's totals are not: a spreadsheet adds its own).
+   */
+  closing?: string[];
   /** Printed as the last line of the sheet and nowhere else ("Fees owing are for the term only."). */
   note?: string;
+  /** Several things to know about the figures, printed under the note, each on a line of its own. */
+  notes?: readonly string[];
   /**
    * A wide table (many columns of figures) is set a little smaller on the printed sheet, so it fits A4 portrait at full size. Without it the
    * browser scales a sheet that is too wide for the page down to fit, which makes every line of it smaller than the other reports'.
@@ -90,15 +97,18 @@ export function reportRowCount<T>(spec: Pick<ReportSpec<T>, "groups">): number {
 
 /**
  * The report as CSV for a spreadsheet (see toSpreadsheetCsv: byte order mark, formulas defused). When any group has a heading, that heading is the
- * first column, named `groupLabel` ("Class"), so one file serves every group. The totals lines are left out: a spreadsheet adds its own.
+ * first column, named `groupLabel` ("Class"), so one file serves every group. The totals lines are left out: a spreadsheet adds its own. Only a
+ * statement (a report with a `closing` line) keeps them.
  */
 export function reportCsv<T>(spec: ReportSpec<T>, groupLabel = "Group"): string {
   const grouped = spec.groups.some((g) => g.heading !== undefined && g.heading !== "");
-  const header = [...(grouped ? [groupLabel] : []), ...spec.columns.map((c) => c.header)];
-  const rows = spec.groups.flatMap((g) =>
-    g.rows.map((row) => [...(grouped ? [g.heading ?? ""] : []), ...spec.columns.map((c) => c.text(row))]),
-  );
-  return toSpreadsheetCsv(header, rows);
+  const line = (heading: string | undefined, cells: readonly string[]) => [...(grouped ? [heading ?? ""] : []), ...cells];
+  const rows = spec.groups.flatMap((g) => [
+    ...g.rows.map((row) => line(g.heading, spec.columns.map((c) => c.text(row)))),
+    ...(spec.closing && g.totals ? [line(g.heading, g.totals)] : []),
+  ]);
+  if (spec.closing) rows.push(line("", spec.closing));
+  return toSpreadsheetCsv(line(groupLabel, spec.columns.map((c) => c.header)), rows);
 }
 
 /**

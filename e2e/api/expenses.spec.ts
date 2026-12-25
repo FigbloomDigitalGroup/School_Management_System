@@ -42,7 +42,7 @@ async function signInAdmin(page: Page, seed: SeedOutput) {
 }
 
 test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
-  test("admin records an expense, finds it by typed dates, corrects it and cancels it, and files one under a new category", async ({ page }) => {
+  test("admin records an expense, finds it by typed dates, corrects it, sees it in the report and cancels it, and files one under a new category", async ({ page }) => {
     test.setTimeout(90_000);
     const seed = loadSeed();
     const errors: string[] = [];
@@ -104,7 +104,27 @@ test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
     await expect(page.getByText(`KSh 1,300 to ${shop} saved.`)).toBeVisible({ timeout: 10_000 });
     await expect(row.getByText("corrected")).toBeVisible({ timeout: 10_000 });
 
-    // 5. Cancel it with a reason: it leaves the total and stays in the list, to be read only.
+    // 5. The report for that day has it under its category, and the line opens the entries behind it, with the same total.
+    const reportDay = async () => {
+      await main.getByRole("link", { name: "Income and expenditure" }).click();
+      await expect(main.getByRole("heading", { name: "Income and expenditure" })).toBeVisible();
+      await main.locator("#report-period").selectOption("dates");
+      await main.locator("#report-from").fill("2026-01-15");
+      await main.locator("#report-to").fill("2026-01-15");
+      await expect(page).toHaveURL(/income-expenditure\?from=2026-01-15&to=2026-01-15$/);
+      await expect(main.locator("tr", { hasText: "Total spent" })).toBeVisible({ timeout: 10_000 });
+    };
+    const line = main.locator("tr", { hasText: category });
+    await reportDay();
+    await expect(line).toContainText("KSh 1,300");
+    await line.getByRole("link", { name: category }).click();
+    await expect(main.getByText("1 expense · 15 Jan 2026", { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(row).toHaveCount(1);
+
+    // 6. Cancel it with a reason: it leaves the total and stays in the list, to be read only.
+    // (the report's link hides cancelled expenses; the box goes away with the click while none is cancelled)
+    await main.getByLabel("Hide cancelled expenses").click();
+    await expect(page).not.toHaveURL(/cancelled=hide/);
     await row.click();
     await dialog.getByRole("button", { name: "Cancel this expense" }).click();
     await question.locator("textarea").fill("Recorded twice");
@@ -115,6 +135,11 @@ test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
     await row.click();
     await expect(dialog.getByText("This was cancelled. It is in no total and can no longer be changed.")).toBeVisible();
     await expect(dialog.locator("input, select, textarea")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Close" }).first().click();
+
+    // 7. And it is no longer in the report.
+    await reportDay();
+    await expect(line).toHaveCount(0);
 
     expect(errors).toEqual([]);
   });
@@ -122,7 +147,7 @@ test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
   test("a teacher has no Expenses in the menu, and the address shows them none", async ({ page }) => {
     const seed = loadSeed();
     const asked: string[] = [];
-    page.on("request", (r) => { if (new URL(r.url()).pathname.includes("/finance/expense")) asked.push(r.url()); });
+    page.on("request", (r) => { if (/\/finance\/(expense|other-income|periods|reports)/.test(new URL(r.url()).pathname)) asked.push(r.url()); });
 
     await page.goto("/signin");
     await page.getByRole("button", { name: "Teacher portal" }).click();
@@ -133,9 +158,12 @@ test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
     await expect(page).toHaveURL(new RegExp(`/s/${seed.slug}/teacher`), { timeout: 15_000 });
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Expenses" })).toHaveCount(0);
 
-    await page.goto(`/s/${seed.slug}/admin/expenses`);
-    await expect(page).toHaveURL(new RegExp(`/s/${seed.slug}/teacher`), { timeout: 15_000 });
-    await expect(page.getByRole("button", { name: "Record expense" })).toHaveCount(0);
+    for (const address of ["admin/expenses", "admin/income-expenditure"]) {
+      await page.goto(`/s/${seed.slug}/${address}`);
+      await expect(page).toHaveURL(new RegExp(`/s/${seed.slug}/teacher`), { timeout: 15_000 });
+      await expect(page.getByRole("button", { name: "Record expense" })).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Income and expenditure" })).toHaveCount(0);
+    }
     expect(asked).toEqual([]);
   });
 });

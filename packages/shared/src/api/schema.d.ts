@@ -10101,6 +10101,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/finance/periods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The school's academic years and terms, to choose a report's period from
+         * @description Every academic year of the school, newest first, with its terms in order: names and dates. For an account that keeps the school's money and may not read its academics (a bursar who holds only the Fees admin area), which `GET .../academic-years` and `GET .../academic-terms` refuse. Archived terms are left out. Not paged. Permission: `resource.expense.read`.
+         */
+        get: operations["financeListPeriods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/finance/reports/income-and-expenditure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Income and expenditure: what came in, what was spent and what is left over between two days
+         * @description Ask for exactly one period: `term_id`, or `academic_year_id` (its holidays included), or `from` with `to`. Money counts on the day it moved, by the school's own calendar. `fee_payments` are the payments that went through, whole, on the day they were completed: the same figure as the Collections report for the same days. It is one figure, because a payment settles an invoice and nothing says which of its fees it paid for. `other_income` and `expenses` are the live entries of `GET .../other-income` and `GET .../expenses` for the same `from` and `to`: a cancelled entry is in no figure. `left_over_minor` is not a bank balance: it leaves out opening balances, loans and bills not yet paid. `unpaid_fees` is given apart and is in no total. Nothing is stored: the report is worked out each time. Permissions: `resource.expense.read` and `resource.finance.read`, both (school administrators and holders of the Fees admin area).
+         */
+        get: operations["financeIncomeAndExpenditureReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/learners/nemis-export": {
         parameters: {
             query?: never;
@@ -17319,6 +17359,106 @@ export interface components {
             method?: "mpesa" | "bank" | "cash" | "cheque";
             reference?: string | null;
             note?: string | null;
+        };
+        FinancePeriodTerm: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            /** Format: date */
+            starts_on: string;
+            /** Format: date */
+            ends_on: string;
+            is_current: boolean;
+        };
+        FinancePeriodYear: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            /** Format: date */
+            starts_on: string;
+            /** Format: date */
+            ends_on: string;
+            is_current: boolean;
+            terms: components["schemas"]["FinancePeriodTerm"][];
+        };
+        FinanceCountedMoney: {
+            /** @description Payments or entries. */
+            count: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+            amount_minor: number;
+        };
+        FinanceExpenseCategoryTotal: {
+            /** Format: uuid */
+            category_id: string;
+            /** @description The category's name now. */
+            category_name: string;
+            archived: boolean;
+            /** @description Live expenses under it in the period. */
+            count: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+            amount_minor: number;
+        };
+        /** @description What families still owe on the invoices of a period's terms. */
+        FinanceUnpaidFees: {
+            /**
+             * Format: date
+             * @description The school's today: this is what is owed now.
+             */
+            as_of: string;
+            /** @description Live invoices with something left to pay. */
+            invoices: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. Billed less paid, never below nothing for an invoice: the rule of the Fee balances report. */
+            amount_minor: number;
+            /** @description The terms whose invoices are counted: the term asked for, the terms of the year, or the terms the two days touch. */
+            terms: {
+                /** Format: uuid */
+                term_id: string;
+                label: string;
+                academic_year_label: string;
+                /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+                amount_minor: number;
+            }[];
+        };
+        FinanceIncomeAndExpenditureReport: {
+            /**
+             * Format: date
+             * @description The first day counted: the term's or the year's own first day, or the one asked for.
+             */
+            from: string;
+            /**
+             * Format: date
+             * @description The last day counted.
+             */
+            to: string;
+            /**
+             * Format: uuid
+             * @description Set when a term was asked for.
+             */
+            term_id: string | null;
+            term_label: string | null;
+            /**
+             * Format: uuid
+             * @description Set when a year, or a term of it, was asked for.
+             */
+            academic_year_id: string | null;
+            academic_year_label: string | null;
+            fee_payments: components["schemas"]["FinanceCountedMoney"];
+            other_income: components["schemas"]["FinanceCountedMoney"];
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. Fee payments and other income. */
+            total_income_minor: number;
+            /** @description A line per category, in the school's own order: every category that takes expenses now, also with nothing under it, and an archived one that has expenses in the period. */
+            expenses: components["schemas"]["FinanceExpenseCategoryTotal"][];
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. */
+            total_spent_minor: number;
+            /** @description Money in minor units (cents; 100 = KES 1). Never a float. Total income less total spent: negative when more was spent than came in. */
+            left_over_minor: number;
+            /**
+             * Format: date
+             * @description The day of the school's earliest live expense, whatever the period asked for: spending before it was never recorded. Null when the school has none.
+             */
+            first_expense_on: string | null;
+            /** @description Null when the period touches no term. */
+            unpaid_fees: components["schemas"]["FinanceUnpaidFees"] | null;
         };
         NemisLearnerRow: {
             /** Format: uuid */
@@ -42116,6 +42256,76 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    financeListPeriods: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        academic_years: components["schemas"]["FinancePeriodYear"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    financeIncomeAndExpenditureReport: {
+        parameters: {
+            query?: {
+                /** @description One term, by its own dates. Money that moved in the holidays is in no term. */
+                term_id?: string;
+                /** @description One academic year, by its own dates. */
+                academic_year_id?: string;
+                /** @description First day (YYYY-MM-DD), inclusive. With `to`. */
+                from?: string;
+                /** @description Last day (YYYY-MM-DD), inclusive. With `from`. */
+                to?: string;
+            };
+            header?: {
+                /** @description Optional request-scoped school. Never an authority: it is honoured only when the caller holds a school membership, active organisation-admin reach or platform super-admin, re-checked on every request. Must be a UUID (400 otherwise). Absent: the session's active school applies. */
+                "X-Tenant-Id"?: components["parameters"]["TenantHeader"];
+            };
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        income_and_expenditure_report: components["schemas"]["FinanceIncomeAndExpenditureReport"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listLearnersNemisExport: {
