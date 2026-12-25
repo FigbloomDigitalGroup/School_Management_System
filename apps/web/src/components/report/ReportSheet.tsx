@@ -77,7 +77,19 @@ export function ReportSheet<T>({ spec, schoolName, printedOn, breakBetweenGroups
         </p>
       )}
 
+      {spec.closing && (
+        <table className="mt-3 w-full border-collapse border-y-2 border-black text-left text-[14px] font-semibold">
+          <tbody>
+            <tr>
+              {numbered && <td />}
+              {cols.map((c, ci) => <td key={c.key} className={cellClassOf(c, pad)}>{spec.closing?.[ci] ?? ""}</td>)}
+            </tr>
+          </tbody>
+        </table>
+      )}
+
       {spec.note && <p className="mt-3 text-[11.5px]">{spec.note}</p>}
+      {spec.notes?.map((n) => <p key={n} className="mt-1.5 text-[11.5px]">{n}</p>)}
     </article>
   );
 }

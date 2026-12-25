@@ -5,7 +5,8 @@ import type { components } from "./schema";
 
 /**
  * Expenses and other income on apps/api (apps/api/docs/EXPENSES.md, migration 213): what the school has paid out, under categories it may rename,
- * add to and archive, and the money it received that is not a fee payment (a grant, a donation, hall hire).
+ * add to and archive, and the money it received that is not a fee payment (a grant, a donation, hall hire); and the income and expenditure report
+ * made of them and the fee payments.
  *
  *  - An entry is dated the day the money moved. A day that has not come yet is refused.
  *  - A wrong entry is corrected, or cancelled with a reason. A cancelled entry leaves every total, stays in the list and is final.
@@ -21,6 +22,9 @@ export type ApiExpense = components["schemas"]["FinanceExpense"];
 export type ApiOtherIncome = components["schemas"]["FinanceOtherIncome"];
 export type ApiEntryTotals = components["schemas"]["FinanceEntryTotals"];
 export type ApiEntryMethod = ApiExpense["method"];
+export type ApiFinanceYear = components["schemas"]["FinancePeriodYear"];
+export type ApiFinanceTerm = components["schemas"]["FinancePeriodTerm"];
+export type ApiIncomeExpenditure = components["schemas"]["FinanceIncomeAndExpenditureReport"];
 
 /** The API's limits, so a form can stop at them. */
 export const MONEY_ENTRY_LIMITS = {
@@ -54,6 +58,7 @@ export function expensesRefusalText(err: unknown): string | null {
     return "This entry was already recorded, before you changed it here. Close this window and find it in the list: you can correct it there.";
   }
   if (err.code === "not_found") {
+    if (/term|year/i.test(err.message)) return "That term or year could not be found. Choose the period again.";
     return /category/i.test(err.message) ? "That category could not be found. Refresh the page and try again." : "That entry could not be found. Refresh the page and try again.";
   }
   return null;
@@ -287,4 +292,24 @@ export async function apiCancelOtherIncome(id: string, reason: string, tenantId?
   const body = { reason: checkedReason(reason) };
   const r = await inWords(() => apiClient().post("/v1/tenants/{tenantId}/finance/other-income/{incomeId}/void", { path: { tenantId: tid, incomeId: id }, body, tenantId: tid }));
   return r.other_income_entry;
+}
+
+// ---------------------------------------------------------------- income and expenditure
+
+/** What the report is asked for: one term, one academic year (its holidays included), or two days, both included (YYYY-MM-DD). */
+export type IncomeExpenditurePeriod = { termId: string } | { academicYearId: string } | { from: string; to: string };
+
+/** The school's academic years, newest first, with their terms: names and dates, also for an account that may not read the academic calendar. */
+export async function apiFinancePeriods(tenantId?: string): Promise<ApiFinanceYear[]> {
+  const tid = tenantIdOrThrow(tenantId);
+  const r = await inWords(() => apiClient().get("/v1/tenants/{tenantId}/finance/periods", { path: { tenantId: tid }, tenantId: tid }));
+  return r.academic_years;
+}
+
+/** What came in, what was spent and what is left over in a period, worked out as it is asked for. */
+export async function apiIncomeExpenditure(period: IncomeExpenditurePeriod, tenantId?: string): Promise<ApiIncomeExpenditure> {
+  const tid = tenantIdOrThrow(tenantId);
+  const query = "termId" in period ? { term_id: period.termId } : "academicYearId" in period ? { academic_year_id: period.academicYearId } : { from: period.from, to: period.to };
+  const r = await inWords(() => apiClient().get("/v1/tenants/{tenantId}/finance/reports/income-and-expenditure", { path: { tenantId: tid }, query, tenantId: tid }));
+  return r.income_and_expenditure_report;
 }

@@ -49,6 +49,44 @@ describe("reportCsv", () => {
   });
 });
 
+/** A statement: two parts, each with its total, and a line at the end that is neither (Income and expenditure). */
+const statement: ReportSpec<Row> = {
+  ...spec, totals: undefined, note: undefined,
+  groups: [
+    { heading: "Income", rows: [{ name: "Fees", owed: 900 }], totals: ["Total income", "900"] },
+    { heading: "Spending", rows: [{ name: "Food", owed: 400 }, { name: "Rent", owed: 200 }], totals: ["Total spent", "600"] },
+  ],
+  closing: ["Left over", "300"],
+  notes: ["Left over is not the bank balance.", "Fees are one line."],
+};
+
+describe("a statement (a report with a closing line)", () => {
+  it("keeps its totals and its last line in the download: they are what it is about", () => {
+    expect(reportCsv(statement, "Part").trimEnd().split("\r\n")).toEqual([
+      `${BOM}Part,Learner,Owed (KSh)`, "Income,Fees,900", "Income,Total income,900", "Spending,Food,400", "Spending,Rent,200", "Spending,Total spent,600", ",Left over,300",
+    ]);
+    const flat: ReportSpec<Row> = { ...statement, groups: [{ rows: [{ name: "Fees", owed: 900 }] }] };
+    expect(reportCsv(flat).trimEnd().split("\r\n")).toEqual([`${BOM}Learner,Owed (KSh)`, "Fees,900", "Left over,300"]);
+  });
+
+  it("ends the screen's table with the line, and the printed sheet with the line and then the notes", () => {
+    const screen = renderToStaticMarkup(createElement(ReportTable<Row>, { spec: statement, rowKey: (r) => r.name, empty: { title: "None" } }));
+    expect(screen.match(/<table/g)).toHaveLength(1);
+    expect(screen.indexOf("Left over")).toBeGreaterThan(screen.indexOf("Total spent"));
+    expect(screen).not.toMatch(/\d rows?</); // the lines of a statement are not counted
+    expect(screen).not.toContain("bank balance");
+    const sheet = renderToStaticMarkup(createElement(ReportSheet<Row>, { spec: statement, schoolName: "S", printedOn: "d" }));
+    const order = ["Total spent", "Left over", "Left over is not the bank balance.", "Fees are one line."].map((t) => sheet.indexOf(t));
+    expect(order.every((at, i) => at > (order[i - 1] ?? 0))).toBe(true);
+  });
+
+  it("changes nothing for a report without one", () => {
+    const sheet = renderToStaticMarkup(createElement(ReportSheet<Row>, { spec, schoolName: "S", printedOn: "d" }));
+    expect(sheet.match(/<table/g)).toHaveLength(2);
+    expect(reportCsv(spec, "Class")).not.toContain("1 learner");
+  });
+});
+
 describe("reportIsEmpty and reportRowCount", () => {
   it("counts rows across groups and is empty only when every group is", () => {
     expect(reportRowCount(spec)).toBe(3);

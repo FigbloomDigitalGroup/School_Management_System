@@ -57,11 +57,16 @@ export function TextField({ label, hint, error, id, mono, showToggle, type, ...r
   );
 }
 
-export function SelectField({ label, hint, error, id, options, ...rest }: Omit<Wrap, "children"> & SelectHTMLAttributes<HTMLSelectElement> & { options: { value: string; label: string }[] }) {
+export interface SelectOption { value: string; label: string }
+/** Options that belong together, under a heading that cannot be picked (the terms of a year). */
+export interface SelectOptionGroup { label: string; options: SelectOption[] }
+
+export function SelectField({ label, hint, error, id, options, ...rest }: Omit<Wrap, "children"> & SelectHTMLAttributes<HTMLSelectElement> & { options: (SelectOption | SelectOptionGroup)[] }) {
+  const one = (o: SelectOption) => <option key={o.value} value={o.value}>{o.label}</option>;
   return (
     <Wrapper label={label} hint={hint} error={error} id={id}>
       <select id={id} className={`${BASE} bg-white`} {...rest}>
-        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        {options.map((o) => ("options" in o ? <optgroup key={o.label} label={o.label}>{o.options.map(one)}</optgroup> : one(o)))}
       </select>
     </Wrapper>
   );

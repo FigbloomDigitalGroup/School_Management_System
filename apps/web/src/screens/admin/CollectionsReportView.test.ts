@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { reportCsv, reportIsEmpty, reportRowCount } from "../../lib/reportOutput";
 import {
-  UNKNOWN_LEARNER, collectionsNote, collectionsSummarySpec, collectionsView, methodBreakdown, pageIsBeforeRange, paymentsListSpec,
+  NO_DAYS, UNKNOWN_LEARNER, collectionsNote, collectionsSummarySpec, collectionsView, daysFrom, daysParams, methodBreakdown, pageIsBeforeRange, paymentsListSpec,
   type Payer, type ReceivedPayment,
 } from "./CollectionsReportView";
 
@@ -19,6 +19,18 @@ const payers = new Map<string, Payer>([
   ["inv3", { name: "=HYPERLINK(\"x\")", admissionNo: "1044" }],
 ]);
 const view = (payments: ReceivedPayment[], from = "2026-03-01", to = "2026-03-31") => collectionsView({ payments, payerByInvoice: payers, from, to });
+
+describe("the days in the address", () => {
+  it("are those another page's link names, and none on the plain page", () => {
+    expect(daysFrom(new URLSearchParams("from=2026-08-24&to=2026-10-23"))).toEqual({ from: "2026-08-24", to: "2026-10-23" });
+    expect(daysFrom(new URLSearchParams(""))).toEqual(NO_DAYS);
+    expect(daysParams(NO_DAYS).toString()).toBe("");
+  });
+
+  it("read back the same, also with one day only and with a box that was emptied", () => {
+    for (const days of [{ from: "2026-08-24", to: null }, { from: null, to: "2026-10-23" }, { from: "", to: "2026-10-23" }]) expect(daysFrom(daysParams(days))).toEqual(days);
+  });
+});
 
 describe("collectionsView", () => {
   it("counts a payment on the school's day, first and last day of the range included", () => {
