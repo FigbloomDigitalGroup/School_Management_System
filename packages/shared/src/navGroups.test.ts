@@ -78,7 +78,7 @@ describe("the console menus", () => {
 
   it("keep a bursar's pages together under Finance", () => {
     const finance = groupNav(NAV.school_admin).find((s) => s.label === "Finance");
-    expect(finance?.items.map((i) => i.to)).toEqual(["admin/fees", "admin/study-helper"]);
+    expect(finance?.items.map((i) => i.to)).toEqual(["admin/fees", "admin/expenses", "admin/study-helper"]);
   });
 
   it("keep the full administrators' pages together under School, sign-in invitations beside access", () => {
