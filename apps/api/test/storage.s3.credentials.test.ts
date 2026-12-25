@@ -162,6 +162,23 @@ describe("S3 storage provider credentials: static keys, task role, and what happ
     );
   });
 
+  it("a download link asks for the file's own name in characters S3 accepts", async () => {
+    const plain = new S3StorageProvider({ bucket: "figbloom-test-bucket", region: "eu-west-1", accessKeyId: KEY_ID, secretAccessKey: SECRET });
+    const header = async (downloadFilename: string) => {
+      const link = await plain.createPresignedDownload({ ...KEY, downloadFilename });
+      return link.status === "ready" ? new URL(link.url).searchParams.get("response-content-disposition") : null;
+    };
+    expect(await header("Fee receipt (2).pdf")).toBe('attachment; filename="Fee receipt (2).pdf"');
+    expect(await header('a"b\\c\r\nd.pdf')).toBe('attachment; filename="a_b_c__d.pdf"');
+    // what a Mac calls a screenshot: the space before PM is not a plain one, and S3 answers 400 to it
+    const mac = "Screenshot 2026-12-25 at 2.05.11\u202fPM.png";
+    expect(await header(mac)).toBe(`attachment; filename="Screenshot 2026-12-25 at 2.05.11_PM.png"; filename*=UTF-8''Screenshot%202026-12-25%20at%202.05.11%E2%80%AFPM.png`);
+    const accents = await header("Reçu d'école — nº 7 \"payé\" 🧾.jpg");
+    expect(accents).toMatch(/^[\x20-\x7e]+$/);
+    expect(decodeURIComponent(accents!.split("filename*=UTF-8''")[1]!)).toBe("Reçu d'école — nº 7 _payé_ 🧾.jpg");
+    expect(accents!.split("filename*=UTF-8''")[1]).toMatch(/^[A-Za-z0-9%._~-]+$/);
+  });
+
   it("the same keys given as a credentials provider (with a session token) sign exactly like static keys with that token", async () => {
     freezeTime();
     const viaRole = new S3StorageProvider({

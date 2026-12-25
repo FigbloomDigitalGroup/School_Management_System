@@ -1,10 +1,11 @@
 import type { Tx } from "../../db/sql.js";
 import { forbidden, notFound, validationError } from "../../http/errors.js";
+import { assertExpenseTakesReceipts } from "../finance/expenseReceipts.js";
 import { mayPayFor } from "../finance/payer.js";
 import { loadEffectivePermissions, requirePermission, type AuthzContext } from "../rbac/authorize.js";
 
 /**
- * Storage owner types (migration 090, widened by 102; docs/STORAGE-OWNER-TYPES.md).
+ * Storage owner types (migration 090, widened by 102 and later ones; docs/STORAGE-OWNER-TYPES.md).
  *
  * Every stored object belongs to one owner type. The type decides who may upload, finish, read and delete it, which content
  * types and sizes are accepted, and whether `owner_resource_id` must name a real owner. Staff reach an object through the
@@ -29,6 +30,7 @@ export const OWNER_RESOURCE_TYPES = [
   "chat_attachment",
   "avatar",
   "school_logo",
+  "expense_receipt",
 ] as const;
 
 export type OwnerResourceType = (typeof OWNER_RESOURCE_TYPES)[number];
@@ -60,7 +62,7 @@ export interface OwnerTypeRule {
   contentTypes: ReadonlySet<string>;
   maxBytes: number;
   /** What `owner_resource_id` must name. null: optional and informational only (never used to authorize). */
-  owner: "invoice" | "person" | null;
+  owner: "invoice" | "person" | "expense" | null;
 }
 
 const DOCUMENT = { read: "resource.document.read", write: "resource.document.write" } as const;
@@ -84,6 +86,8 @@ export const OWNER_TYPE_RULES: Readonly<Record<OwnerResourceType, OwnerTypeRule>
   avatar: { ...DOCUMENT, contentTypes: IMAGE_ONLY, maxBytes: 5 * MIB, owner: "person" },
   // School profile changes are a full-administrator power (F-02); reading is open to every member (below).
   school_logo: { read: "resource.school_profile.read", write: "resource.school_profile.write", contentTypes: IMAGE_ONLY, maxBytes: 5 * MIB, owner: null },
+  // Matches /finance/expenses: whoever records the school's expenses keeps their receipts. The expense has a say too (assertOwnerAllows).
+  expense_receipt: { read: "resource.expense.read", write: "resource.expense.write", contentTypes: PROOF, maxBytes: 10 * MIB, owner: "expense" },
 };
 
 /** Every staff permission that opens some owner type, per action (used to answer a missing object with 404 or 403). */
@@ -182,6 +186,7 @@ export async function authorizeUploadStart(
     if (rule.owner === "person" && !(await isPersonOfSchool(tx, input.tenantId, ownerId!))) {
       throw validationError("owner_resource_id must name a learner or a member of this school");
     }
+    if (rule.owner === "expense") await assertExpenseTakesReceipts(tx, { tenantId: input.tenantId, expenseId: ownerId!, adding: true });
     return;
   }
   // Non-staff: only what is theirs. A missing invoice and another family's invoice get the same 403.
@@ -222,6 +227,17 @@ async function mayActOnObject(
     default:
       return false;
   }
+}
+
+/**
+ * What the owner itself says about finishing or removing one of its files, once the caller is authorized. Only an expense has a say
+ * (finance/expenseReceipts.ts): cancelled, it keeps its receipts as they are; at its limit, it takes no other. A file that is not a receipt yet
+ * (on its way up, or thrown away) can always be cleared.
+ */
+export async function assertOwnerAllows(tx: Tx, tenantId: string, obj: StoredObjectRef & { status: string }, action: "complete" | "delete"): Promise<void> {
+  if (obj.owner_resource_type !== "expense_receipt") return;
+  if (action === "delete" && obj.status !== "available") return;
+  await assertExpenseTakesReceipts(tx, { tenantId, expenseId: obj.owner_resource_id!, adding: action === "complete" });
 }
 
 /**

@@ -4,8 +4,9 @@ import { BASE, createFakeApi, type FakeApi, type FakeReply, type FakeRoute } fro
 import { resetApiClient, setApiActiveTenant, setApiTokenStore } from "./client";
 import { ApiError, userMessage } from "./errors";
 import {
-  MONEY_ENTRIES_PER_PAGE, apiCancelExpense, apiCancelOtherIncome, apiCreateExpenseCategory, apiExpenseBudget, apiExpensesPage, apiFinancePeriods, apiIncomeExpenditure, apiListExpenseCategories,
-  apiOtherIncomePage, apiRecordExpense, apiRecordOtherIncome, apiSetExpenseBudget, apiUpdateExpense, apiUpdateExpenseCategory, apiUpdateOtherIncome, cancelReasonProblem, expensesRefusalText,
+  MONEY_ENTRIES_PER_PAGE, apiAddExpenseReceipt, apiCancelExpense, apiCancelOtherIncome, apiCreateExpenseCategory, apiExpenseBudget, apiExpenseReceiptFile, apiExpensesPage, apiFinancePeriods,
+  apiIncomeExpenditure, apiListExpenseCategories, apiOtherIncomePage, apiRecordExpense, apiRecordOtherIncome, apiRemoveExpenseReceipt, apiSetExpenseBudget, apiUpdateExpense, apiUpdateExpenseCategory,
+  apiUpdateOtherIncome, cancelReasonProblem, expensesRefusalText,
 } from "./expensesApi";
 import { createMemoryTokenStore } from "./tokenStore";
 
@@ -21,7 +22,7 @@ const page = (next: string | null = null) => ({ limit: MONEY_ENTRIES_PER_PAGE, n
 const totals = { count: 1, amount_minor: 125_050, voided_count: 0 };
 const said = { reference: null, note: null, created_at: "2026-12-12T09:00:00Z", recorded_by_name: "Grace Wanjiku", edited_at: null, edited_by_name: null, voided_at: null, voided_by_name: null, void_reason: null };
 const category = (o: Record<string, unknown> = {}) => ({ id: CAT, name: "Food", sort_order: 20, archived_at: null, ...o });
-const expense = (o: Record<string, unknown> = {}) => ({ id: EXP, spent_on: "2026-12-12", category_id: CAT, category_name: "Food", payee: "Kimathi Stores", amount_minor: 125_050, method: "mpesa", ...said, ...o });
+const expense = (o: Record<string, unknown> = {}) => ({ id: EXP, spent_on: "2026-12-12", category_id: CAT, category_name: "Food", payee: "Kimathi Stores", amount_minor: 125_050, method: "mpesa", receipts: [], ...said, ...o });
 const income = (o: Record<string, unknown> = {}) => ({ id: INC, received_on: "2026-12-10", source: "Rotary Club", amount_minor: 5_000_000, method: "bank", ...said, ...o });
 
 let api: FakeApi;
@@ -147,6 +148,87 @@ describe("one entry", () => {
     expect(cancelReasonProblem("   ab  ")).toMatch(/at least 3/);
     expect(cancelReasonProblem(" abc ")).toBeNull();
     expect(cancelReasonProblem("a".repeat(300))).toBeNull();
+  });
+});
+
+describe("the receipts of an expense", () => {
+  const RECEIPT = "60000001-1111-4111-8111-111111111111";
+  const FILES = `/v1/tenants/${T}/storage/objects`;
+  const stored = { id: RECEIPT, owner_resource_type: "expense_receipt", owner_resource_id: EXP, original_filename: "slip.jpg", content_type: "image/jpeg", byte_size: 5, status: "available" };
+  const upload = { status: "ready", url: "https://files.test/put?sig=1", expiresInSeconds: 60, requiredHeaders: { "content-type": "image/jpeg", "content-length": "5" } };
+  const slip = { name: "slip.jpg", type: "image/jpeg", blob: new Blob(["photo"]) };
+  const sending = (over: Record<string, FakeRoute> = {}) => ({
+    [`POST ${FILES}`]: { status: 201, body: { object: { ...stored, status: "pending_upload" }, upload } },
+    "PUT /put": {},
+    [`POST ${FILES}/${RECEIPT}/complete`]: { body: { object: stored } },
+    [`DELETE ${FILES}/${RECEIPT}`]: { status: 204 },
+    ...over,
+  });
+
+  it("sends the file straight to the storage, as a receipt of the expense, and answers it as the list shows it", async () => {
+    boot(sending());
+    expect(await apiAddExpenseReceipt(EXP, slip)).toEqual({ id: RECEIPT, file_name: "slip.jpg", content_type: "image/jpeg", byte_size: 5, added_at: expect.stringMatching(/Z$/), added_by_name: null });
+    expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`POST ${FILES}`, "PUT /put", `POST ${FILES}/${RECEIPT}/complete`]);
+    expect(api.calls[0]!.body).toEqual({ owner_resource_type: "expense_receipt", owner_resource_id: EXP, original_filename: "slip.jpg", content_type: "image/jpeg", byte_size: 5 });
+    expect(api.calls[1]!.headers, "the storage never sees who is signed in").toEqual(upload.requiredHeaders);
+  });
+
+  it("says in words why one was not added", async () => {
+    const lost = "The file did not arrive in one piece. Try sending it again.";
+    const cases: [Record<string, FakeRoute>, string][] = [
+      [{ [`POST ${FILES}`]: refused("conflict", 409, "An expense keeps at most 5 receipts: remove one first") }, "An expense keeps at most 5 receipts: remove one first"],
+      [{ [`POST ${FILES}`]: refused("forbidden", 403, "Missing permission") }, "You can't see or change the school's expenses. Ask someone who manages Fees to do it."],
+      [{ "PUT /put": { networkError: true } }, "The file did not go up. Check your connection and try again."],
+      [{ [`POST ${FILES}/${RECEIPT}/complete`]: refused("conflict", 409, "The uploaded object does not match the declared size or content type and was discarded") }, lost],
+      [{ [`POST ${FILES}/${RECEIPT}/complete`]: refused("not_found", 404, "Uploaded object not found in storage provider") }, lost],
+    ];
+    for (const [over, words] of cases) {
+      boot(sending(over));
+      await expect(apiAddExpenseReceipt(EXP, slip), words).rejects.toThrow(words);
+    }
+    boot(sending());
+    await expect(apiAddExpenseReceipt(EXP, { ...slip, type: "image/heic" })).rejects.toThrow("Choose a photo or a PDF.");
+    expect(api.calls, "a file that cannot go costs no request").toEqual([]);
+  });
+
+  it("can be stopped on its way", async () => {
+    boot(sending({ "PUT /put": { hang: true } }));
+    const stop = new AbortController();
+    const going = apiAddExpenseReceipt(EXP, slip, { signal: stop.signal });
+    setTimeout(() => stop.abort(), 5);
+    await expect(going).rejects.toThrow("The upload was cancelled.");
+    expect(api.callsTo(`POST ${FILES}/${RECEIPT}/complete`)).toEqual([]);
+  });
+
+  it("removes one, and says when it was already gone or could not be removed", async () => {
+    boot(sending());
+    await apiRemoveExpenseReceipt(RECEIPT);
+    expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`DELETE ${FILES}/${RECEIPT}`]);
+    api.on(`DELETE ${FILES}/${RECEIPT}`, refused("not_found", 404, "Storage object not found"));
+    await expect(apiRemoveExpenseReceipt(RECEIPT)).rejects.toThrow("That receipt is no longer there. Refresh the page and try again.");
+    api.on(`DELETE ${FILES}/${RECEIPT}`, refused("conflict", 409, "The object could not be removed from storage; it was not marked deleted. Try again."));
+    await expect(apiRemoveExpenseReceipt(RECEIPT)).rejects.toThrow("The receipt could not be removed. Try again.");
+    api.on(`DELETE ${FILES}/${RECEIPT}`, refused("conflict", 409, "This expense was cancelled: its receipts can no longer be changed"));
+    await expect(apiRemoveExpenseReceipt(RECEIPT)).rejects.toThrow("This expense was cancelled: its receipts can no longer be changed");
+  });
+
+  it("opens a file as the photo or PDF the API says it is, and waits while the storage is still checking it", async () => {
+    let asked = 0;
+    const pauses: number[] = [];
+    const pause = async (ms: number) => { pauses.push(ms); };
+    const link = { [`POST ${FILES}/${RECEIPT}/download-url`]: { body: { status: "ready", url: "https://files.test/get?sig=1", expiresInSeconds: 60 } } };
+    boot({ ...link, "GET /get": () => (++asked < 3 ? { status: 403 } : { body: "photo", headers: { "content-type": "text/html" } }) });
+    const file = await apiExpenseReceiptFile({ id: RECEIPT, content_type: "image/jpeg" }, undefined, pause);
+    expect([file.type, await file.text(), pauses]).toEqual(["image/jpeg", '"photo"', [2_000, 2_000]]);
+    expect(api.callsTo(`POST ${FILES}/${RECEIPT}/download-url`), "one link is enough").toHaveLength(1);
+    expect(api.callsTo("GET /get")[0]!.headers, "the storage never sees who is signed in").toEqual({});
+
+    // refused for good, no connection, or not there: said in words, the last one at once
+    for (const [reply, tries] of [[{ status: 403 }, 4], [{ networkError: true }, 4], [{ status: 404 }, 1]] as [FakeReply, number][]) {
+      boot({ ...link, "GET /get": reply });
+      await expect(apiExpenseReceiptFile({ id: RECEIPT, content_type: "image/jpeg" }, undefined, pause)).rejects.toThrow("This file can't be opened right now.");
+      expect(api.callsTo("GET /get"), JSON.stringify(reply)).toHaveLength(tries);
+    }
   });
 });
 

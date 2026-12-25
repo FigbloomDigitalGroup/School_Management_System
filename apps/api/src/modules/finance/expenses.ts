@@ -3,6 +3,7 @@ import { conflict, notFound } from "../../http/errors.js";
 import { recordSecurityEvent } from "../audit/audit.js";
 import { pageQuery, type Page, type PageInput } from "../academics/pagination.js";
 import { pgCode } from "../academics/pgError.js";
+import { receiptsOfExpenses, type PublicExpenseReceipt } from "./expenseReceipts.js";
 import { assertMinorAmount } from "./money.js";
 import {
   assertEntryDay,
@@ -173,6 +174,8 @@ export interface PublicExpense extends PublicEntry {
   /** The category's name now: a rename shows on older expenses too. */
   category_name: string;
   payee: string;
+  /** The photos and PDFs kept with it, in the order they were added. */
+  receipts: PublicExpenseReceipt[];
 }
 
 type ExpenseRow = EntryRow & { spent_on: string; category_id: string; category_name: string; payee: string };
@@ -184,14 +187,17 @@ const EXPENSE_SELECT = `
 
 const EXPENSE_SORT = entrySort("expenses_day_desc", "spent_on");
 
-function mapExpense(r: ExpenseRow): PublicExpense {
-  return { ...mapEntry(r), spent_on: r.spent_on, category_id: r.category_id, category_name: r.category_name, payee: r.payee };
+async function mapExpenses(tx: Tx, tenantId: string, rows: ExpenseRow[]): Promise<PublicExpense[]> {
+  const receipts = await receiptsOfExpenses(tx, tenantId, rows.map((r) => r.id));
+  return rows.map((r) => ({
+    ...mapEntry(r), spent_on: r.spent_on, category_id: r.category_id, category_name: r.category_name, payee: r.payee, receipts: receipts.get(r.id) ?? [],
+  }));
 }
 
 export async function getExpense(tx: Tx, input: { tenantId: string; expenseId: string; lock?: boolean }): Promise<PublicExpense> {
   const res = await tx.query<ExpenseRow>(`${EXPENSE_SELECT} WHERE e.tenant_id = $1 AND e.id = $2${input.lock ? " FOR UPDATE OF e" : ""}`, [input.tenantId, input.expenseId]);
   if (!res.rows[0]) throw notFound("Expense not found");
-  return mapExpense(res.rows[0]);
+  return (await mapExpenses(tx, input.tenantId, res.rows))[0]!;
 }
 
 export interface ExpenseFilters extends EntryFilters {
@@ -208,7 +214,7 @@ export async function listExpenses(tx: Tx, input: { tenantId: string; filters: E
   const matching = `WHERE ${where.join(" AND ")}`;
   const out = await pageQuery<ExpenseRow>(tx, `${EXPENSE_SELECT} ${matching}`, params, EXPENSE_SORT, input.page);
   const totals = await tx.query<TotalsRow>(`SELECT ${TOTALS_COLS} FROM finance_expenses e ${matching}`, params);
-  return { items: out.rows.map(mapExpense), page: out.page, totals: mapTotals(totals.rows[0]!) };
+  return { items: await mapExpenses(tx, input.tenantId, out.rows), page: out.page, totals: mapTotals(totals.rows[0]!) };
 }
 
 interface ExpenseContent {

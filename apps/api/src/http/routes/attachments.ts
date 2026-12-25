@@ -80,8 +80,9 @@ export async function registerAttachmentRoutes(app: FastifyInstance, pool: AppPo
         throw validationError("Either storage_object_id or url is required");
       }
       if (body.storage_object_id) {
+        // A receipt stays with its expense: removing an attachment also removes its file (below), and only the expense decides about that one.
         const obj = await tx.query(
-          `SELECT 1 FROM storage_objects WHERE tenant_id = $1 AND id = $2 AND status <> 'deleted'`,
+          `SELECT 1 FROM storage_objects WHERE tenant_id = $1 AND id = $2 AND status <> 'deleted' AND owner_resource_type <> 'expense_receipt'`,
           [tenantId, body.storage_object_id],
         );
         if (obj.rowCount !== 1) throw validationError("storage_object_id not found in this school");

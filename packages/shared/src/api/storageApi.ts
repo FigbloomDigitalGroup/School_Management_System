@@ -20,7 +20,7 @@ import { isApiError } from "./errors";
 export type StorageOwnerType =
   | "directory_document" | "export_artifact" | "medication_authorization" | "general"
   | "payment_proof" | "homework_attachment" | "homework_hand_in" | "learning_material" | "exam_paper"
-  | "announcement_attachment" | "chat_attachment" | "avatar" | "school_logo";
+  | "announcement_attachment" | "chat_attachment" | "avatar" | "school_logo" | "expense_receipt";
 
 export interface StorageLimit {
   maxBytes: number;
@@ -56,6 +56,7 @@ export const STORAGE_LIMITS: Readonly<Record<StorageOwnerType, StorageLimit>> = 
   chat_attachment: { maxBytes: 10 * MIB, contentTypes: STANDARD, kinds: "a PDF, a photo, a spreadsheet or a Word document" },
   avatar: { maxBytes: 5 * MIB, contentTypes: IMAGES, kinds: "a photo" },
   school_logo: { maxBytes: 5 * MIB, contentTypes: IMAGES, kinds: "a photo" },
+  expense_receipt: { maxBytes: 10 * MIB, contentTypes: [...IMAGES, "application/pdf"], kinds: "a photo or a PDF" },
 };
 
 function megabytes(bytes: number): string {

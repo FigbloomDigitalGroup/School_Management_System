@@ -42,8 +42,8 @@ async function signInAdmin(page: Page, seed: SeedOutput) {
 }
 
 test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
-  test("admin records an expense under a new category, finds it by typed dates, corrects it, sees it in the report and beside the budget, and cancels it", async ({ page }) => {
-    test.setTimeout(90_000);
+  test("admin records an expense with its receipt under a new category, finds it by typed dates, corrects it, sees it in the report and beside the budget, and cancels it", async ({ page }) => {
+    test.setTimeout(120_000);
     const seed = loadSeed();
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(err.message));
@@ -60,6 +60,18 @@ test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
     const dialog = page.getByRole("dialog");
     const question = page.getByRole("alertdialog");
     const row = main.locator('[role="row"]', { hasText: shop });
+    const photo = (name: string) => ({ name, mimeType: "image/jpeg", buffer: Buffer.from("a photo of a receipt") });
+
+    // The API of this test has no file storage. Only the storage's own part is played here (where to send the bytes, and taking them); the API still
+    // decides what may be added to the expense and keeps the receipt.
+    let storageAnswers = true;
+    await page.route("**/v1/tenants/*/storage/objects", async (route) => {
+      const res = await route.fetch();
+      const upload = { status: "ready", url: "https://files.test/receipt", expiresInSeconds: 60, requiredHeaders: { "content-type": "image/jpeg" } };
+      await route.fulfill({ response: res, json: { ...(await res.json()), upload } });
+    });
+    await page.route("https://files.test/**", (route) =>
+      storageAnswers ? route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "PUT", "access-control-allow-headers": "*" } }) : route.abort());
 
     // 1. A category of the school's own, offered at once when an expense is recorded.
     await main.getByRole("tab", { name: "Categories" }).click();
@@ -68,7 +80,7 @@ test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
     await dialog.getByRole("button", { name: "Add category" }).click();
     await expect(page.getByText(`${category} added.`)).toBeVisible({ timeout: 10_000 });
 
-    // 2. An amount that could be read two ways is asked about; a double click records once.
+    // 2. An amount that could be read two ways is asked about; a double click records once, with one receipt.
     await main.getByRole("tab", { name: "Spending" }).click();
     await page.getByRole("button", { name: "Record expense" }).first().click();
     await dialog.locator("#entry-day").fill("2026-01-15");
@@ -76,6 +88,7 @@ test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
     await dialog.locator("#entry-party").fill(shop);
     await dialog.locator("#entry-method").selectOption("mpesa");
     await dialog.locator("#entry-reference").fill(`SLC${run}`);
+    await dialog.locator('input[type="file"]').setInputFiles(photo("slip.jpg"));
     await dialog.locator("#entry-amount").fill("12,50");
     await dialog.getByRole("button", { name: "Record expense" }).click();
     await expect(dialog.getByText("Enter the amount in figures, like 1250, 1,250 or 1250.50.")).toBeVisible();
@@ -95,14 +108,20 @@ test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
     await expect(page).toHaveURL(/from=2026-01-15&to=2026-01-15/);
     await expect(row).toHaveCount(1);
     await expect(row.getByText(category, { exact: true })).toBeVisible();
+    await expect(row.getByText("1 receipt", { exact: true })).toBeVisible();
 
-    // 4. Correct it; the row says it was corrected.
+    // 4. Correct it, with a second receipt whose file does not go up: the correction is saved all the same, and the window says what is missing.
     await row.click();
     await expect(dialog.locator("#entry-amount")).toHaveValue("1250.50");
     await dialog.locator("#entry-amount").fill("1,300");
+    await dialog.locator('input[type="file"]').setInputFiles(photo("back.jpg"));
+    storageAnswers = false;
     await dialog.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByText(`KSh 1,300 to ${shop} saved.`)).toBeVisible({ timeout: 10_000 });
+    await expect(dialog.getByText('The expense is saved, but the receipt "back.jpg" was not added.')).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).last().click();
     await expect(row.getByText("corrected")).toBeVisible({ timeout: 10_000 });
+    await expect(row.getByText("1 receipt", { exact: true })).toBeVisible();
 
     // 5. The report for that day has it under its category, and the line opens the entries behind it, with the same total.
     const reportDay = async () => {
@@ -151,6 +170,8 @@ test.describe("Expenses on the new API (VITE_BACKEND=api)", () => {
     await row.click();
     await expect(dialog.getByText("This was cancelled. It is in no total and can no longer be changed.")).toBeVisible();
     await expect(dialog.locator("input, select, textarea")).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Show slip.jpg" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
     await dialog.getByRole("button", { name: "Close" }).first().click();
 
     // 8. And it is no longer in the report.

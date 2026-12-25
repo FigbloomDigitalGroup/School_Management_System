@@ -397,6 +397,7 @@ describe("expenses and other income", () => {
         voided_at: null,
         voided_by_name: null,
         void_reason: null,
+        receipts: [],
       });
       // the reference and the note may be left out, empty or null: all of them are "none"
       for (const over of [{}, { reference: "", note: "  " }, { reference: null, note: null }]) expect(await spend(over)).toMatchObject({ reference: null, note: null });

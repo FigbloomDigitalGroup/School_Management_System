@@ -85,6 +85,7 @@ describe("storageUploadProblem: checked before any request", () => {
     expect(STORAGE_LIMITS.avatar.maxBytes).toBe(5 * 1024 ** 2);
     expect(STORAGE_LIMITS.school_logo.maxBytes).toBe(5 * 1024 ** 2);
     expect(STORAGE_LIMITS.general.maxBytes).toBe(25 * 1024 ** 2);
+    expect(STORAGE_LIMITS.expense_receipt.maxBytes).toBe(10 * 1024 ** 2);
   });
 });
 

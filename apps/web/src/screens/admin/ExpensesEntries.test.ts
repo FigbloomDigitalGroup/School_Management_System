@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { formatMoney, type ApiExpenseCategory } from "@figbloom/shared";
+import { EXPENSE_RECEIPTS_MAX, formatMoney, type ApiExpenseCategory, type ApiExpenseReceipt } from "@figbloom/shared";
 import { CategoryWindow } from "./ExpenseCategoriesPanel";
 import { EntryWindow } from "./ExpensesEntries";
 import type { MoneyEntry } from "./ExpensesView";
@@ -11,7 +11,10 @@ const SALARIES: ApiExpenseCategory = { id: "c2", name: "Salaries", sort_order: 1
 const OLD: ApiExpenseCategory = { id: "c3", name: "Old", sort_order: 30, archived_at: "2026-12-01T00:00:00Z" };
 const entry = (o: Partial<MoneyEntry> = {}): MoneyEntry => ({
   id: "e1", day: "2026-12-12", party: "Kimathi Stores", categoryId: "c1", categoryName: "Food", amountCents: 125_050, method: "mpesa", reference: "SLC1ABC234", note: null,
-  recordedAt: "2026-12-12T09:05:00Z", recordedBy: "Grace Wanjiku", correctedAt: null, correctedBy: null, cancelledAt: null, cancelledBy: null, cancelReason: null, ...o,
+  recordedAt: "2026-12-12T09:05:00Z", recordedBy: "Grace Wanjiku", correctedAt: null, correctedBy: null, cancelledAt: null, cancelledBy: null, cancelReason: null, receipts: [], ...o,
+});
+const receipt = (o: Partial<ApiExpenseReceipt> = {}): ApiExpenseReceipt => ({
+  id: "r1", file_name: "slip.jpg", content_type: "image/jpeg", byte_size: 1_258_291, added_at: "2026-12-12T11:05:00Z", added_by_name: "Bea Bursar", ...o,
 });
 const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const markup = (over: Partial<Parameters<typeof EntryWindow>[0]> = {}) =>
@@ -68,6 +71,32 @@ describe("the window of an entry", () => {
     expect(out).not.toMatch(/<input|<select|<textarea|<form/);
     expect(text(out)).not.toContain("Save changes");
     expect(text(out)).not.toContain("Cancel this expense");
+  });
+
+  it("takes photos and PDFs of the receipt with an expense, new or old, and none with other income", () => {
+    for (const over of [{}, { entry: entry() }]) {
+      const out = markup(over);
+      expect(text(out)).toContain("Add a photo or PDF");
+      expect(out).toMatch(/<input type="file"[^>]*accept="image\/jpeg,image\/png,image\/webp,application\/pdf"/);
+    }
+    expect(markup({ kind: "income", categories: null })).not.toMatch(/type="file"|Receipts/);
+  });
+
+  it("lists the receipts of an expense, each to be shown or removed, and takes no more than its limit", () => {
+    const out = markup({ entry: entry({ receipts: [receipt(), receipt({ id: "r2", file_name: "page 2.pdf", content_type: "application/pdf" })] }) });
+    expect(text(out)).toContain("slip.jpg Photo · 1.2 MB · Added by Bea Bursar on 12 Dec 2026, 14:05");
+    for (const label of ["Show slip.jpg", "Remove slip.jpg", "Show page 2.pdf", "Remove page 2.pdf"]) expect(out, label).toContain(`aria-label="${label}"`);
+    expect(text(out)).toContain("Add a photo or PDF");
+    const full = markup({ entry: entry({ receipts: Array.from({ length: EXPENSE_RECEIPTS_MAX }, (_, i) => receipt({ id: `r${i}` })) }) });
+    expect(full).not.toContain('type="file"');
+  });
+
+  it("shows the receipts of a cancelled entry, and lets nobody add or remove one", () => {
+    const cancelled = { cancelledAt: "2026-12-13T06:00:00Z", cancelledBy: "Peter Otieno", cancelReason: "Recorded twice" };
+    const out = markup({ entry: entry({ ...cancelled, receipts: [receipt()] }) });
+    expect(out).toContain('aria-label="Show slip.jpg"');
+    expect(out).not.toMatch(/<input|Remove|Add a photo/);
+    expect(markup({ entry: entry(cancelled) })).not.toContain("Receipts");
   });
 
   it("says when there is no category to choose, and when the categories did not load", () => {

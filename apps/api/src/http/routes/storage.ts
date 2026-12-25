@@ -10,6 +10,7 @@ import {
 } from "../../modules/storage/service.js";
 import {
   assertMayStartUploads,
+  assertOwnerAllows,
   authorizeObjectAction,
   authorizeUploadStart,
   OWNER_RESOURCE_TYPES,
@@ -41,7 +42,7 @@ export const STORAGE_REQUEST_SCHEMAS = {
 const P = "/v1/tenants/:tenantId/storage/objects";
 
 /**
- * Presigned object storage (migration 090; owner types widened by 102). Authorization is per owner type
+ * Presigned object storage (migration 090; owner types widened by 102 and later ones). Authorization is per owner type
  * (modules/storage/ownerTypes.ts, docs/STORAGE-OWNER-TYPES.md): staff need the owning domain's permission; a family may
  * touch only payment proofs of its own children's invoices; a member may manage only their own avatar.
  */
@@ -124,7 +125,8 @@ export async function registerStorageRoutes(app: FastifyInstance, pool: AppPool)
 
     const updated = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
       // Re-authorized in this transaction: a family link or membership may have ended while the bytes were checked.
-      await authorizeObjectAction(tx, auth.authz, { tenantId: params.tenantId, action: "complete", ip }, load(tx));
+      const pending = await authorizeObjectAction(tx, auth.authz, { tenantId: params.tenantId, action: "complete", ip }, load(tx));
+      await assertOwnerAllows(tx, params.tenantId, pending, "complete");
       return markStorageObjectAvailable(tx, {
         tenantId: params.tenantId,
         objectId: params.objectId,
@@ -180,9 +182,12 @@ export async function registerStorageRoutes(app: FastifyInstance, pool: AppPool)
     const params = request.params as { tenantId: string; objectId: string };
     assertUuid(params.objectId, "objectId");
     const load = (tx: Parameters<typeof findStorageObjectById>[0]) => () => findStorageObjectById(tx, params.tenantId, params.objectId);
-    const record = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) =>
-      authorizeObjectAction(tx, auth.authz, { tenantId: params.tenantId, action: "delete", ip }, load(tx)),
-    );
+    const record = await inTenant(app, pool, request, params.tenantId, async ({ tx, auth, ip }) => {
+      const obj = await authorizeObjectAction(tx, auth.authz, { tenantId: params.tenantId, action: "delete", ip }, load(tx));
+      // asked before the bytes go, and not again after it: from then on the record has to say that they are gone
+      await assertOwnerAllows(tx, params.tenantId, obj, "delete");
+      return obj;
+    });
     const provider = getStorageProvider();
     if (provider.configured) {
       const del = await provider.deleteObject({ tenantId: params.tenantId, objectKey: record.object_key });

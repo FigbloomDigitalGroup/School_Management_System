@@ -73,7 +73,7 @@ export function mapEntry(r: EntryRow): PublicEntry {
 }
 
 /** Who did it, by their name on the staff list (a live record first), else on their account. `e` is the entry, or the budget's row. */
-export const personName = (column: "created_by" | "updated_by" | "voided_by") => `COALESCE(
+export const personName = (column: "created_by" | "updated_by" | "voided_by" | "uploaded_by") => `COALESCE(
            (SELECT NULLIF(btrim(sm.full_name), '') FROM staff_members sm
              WHERE sm.tenant_id = e.tenant_id AND sm.user_id = e.${column}
              ORDER BY (sm.archived_at IS NOT NULL), sm.created_at LIMIT 1),

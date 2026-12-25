@@ -2,11 +2,12 @@ import { newIdempotencyKey } from "../queue";
 import { apiClient } from "./client";
 import { isApiError } from "./errors";
 import type { components } from "./schema";
+import { apiDeleteStorageObject, apiDownloadUrl, apiUploadBlob } from "./storageApi";
 
 /**
- * Expenses and other income on apps/api (apps/api/docs/EXPENSES.md, migrations 213 and 214): what the school has paid out, under categories it may
- * rename, add to and archive, and the money it received that is not a fee payment (a grant, a donation, hall hire); what it means to spend under each
- * category in a year; and the income and expenditure report made of them and the fee payments.
+ * Expenses and other income on apps/api (apps/api/docs/EXPENSES.md, migrations 213 to 215): what the school has paid out, under categories it may
+ * rename, add to and archive, with the photos and PDFs of its receipts, and the money it received that is not a fee payment (a grant, a donation, hall
+ * hire); what it means to spend under each category in a year; and the income and expenditure report made of them and the fee payments.
  *
  *  - An entry is dated the day the money moved. A day that has not come yet is refused.
  *  - A wrong entry is corrected, or cancelled with a reason. A cancelled entry leaves every total, stays in the list and is final.
@@ -19,6 +20,7 @@ import type { components } from "./schema";
 
 export type ApiExpenseCategory = components["schemas"]["FinanceExpenseCategory"];
 export type ApiExpense = components["schemas"]["FinanceExpense"];
+export type ApiExpenseReceipt = components["schemas"]["FinanceExpenseReceipt"];
 export type ApiOtherIncome = components["schemas"]["FinanceOtherIncome"];
 export type ApiEntryTotals = components["schemas"]["FinanceEntryTotals"];
 export type ApiEntryMethod = ApiExpense["method"];
@@ -45,6 +47,9 @@ export const MONEY_ENTRY_LIMITS = {
 /** How many entries a page of the list holds. */
 export const MONEY_ENTRIES_PER_PAGE = 50;
 
+/** How many receipts an expense keeps at most. */
+export const EXPENSE_RECEIPTS_MAX = 5;
+
 function tenantIdOrThrow(tenantId?: string): string {
   const id = tenantId ?? apiClient().activeTenant();
   if (!id) throw new Error("No active school selected.");
@@ -58,7 +63,11 @@ export function expensesRefusalText(err: unknown): string | null {
   if (err.code === "idempotency_key_reused") {
     return "This entry was already recorded, before you changed it here. Close this window and find it in the list: you can correct it there.";
   }
+  // about the file of a receipt, on its way up or being removed
+  if (/uploaded object/i.test(err.message)) return "The file did not arrive in one piece. Try sending it again.";
+  if (/could not be removed from storage/i.test(err.message)) return "The receipt could not be removed. Try again.";
   if (err.code === "not_found") {
+    if (/storage object/i.test(err.message)) return "That receipt is no longer there. Refresh the page and try again.";
     if (/term|year/i.test(err.message)) return "That term or year could not be found. Choose the period again.";
     return /category/i.test(err.message) ? "That category could not be found. Refresh the page and try again." : "That entry could not be found. Refresh the page and try again.";
   }
@@ -293,6 +302,56 @@ export async function apiCancelOtherIncome(id: string, reason: string, tenantId?
   const body = { reason: checkedReason(reason) };
   const r = await inWords(() => apiClient().post("/v1/tenants/{tenantId}/finance/other-income/{incomeId}/void", { path: { tenantId: tid, incomeId: id }, body, tenantId: tid }));
   return r.other_income_entry;
+}
+
+// ---------------------------------------------------------------- the receipts of an expense
+
+/**
+ * Adds a photo or a PDF to an expense. The file goes from the browser straight to the school's file storage, and is a receipt once the API has seen that
+ * it arrived whole. It is refused when the expense is cancelled or has EXPENSE_RECEIPTS_MAX receipts already.
+ */
+export async function apiAddExpenseReceipt(
+  expenseId: string,
+  file: { name: string; type: string; blob: Blob },
+  opts: { signal?: AbortSignal } = {},
+  tenantId?: string,
+): Promise<ApiExpenseReceipt> {
+  const tid = tenantIdOrThrow(tenantId);
+  const sent = await inWords(() => apiUploadBlob({
+    tenantId: tid, ownerType: "expense_receipt", ownerId: expenseId, fileName: file.name, contentType: file.type, blob: file.blob, signal: opts.signal,
+  }));
+  // who added it is not in this answer: the next reading of the expense has it
+  return { id: sent.id, file_name: sent.fileName, content_type: sent.contentType as ApiExpenseReceipt["content_type"], byte_size: sent.byteSize, added_at: new Date().toISOString(), added_by_name: null };
+}
+
+/** Removes a receipt: its file is deleted for good. A cancelled expense keeps its receipts. */
+export async function apiRemoveExpenseReceipt(id: string, tenantId?: string): Promise<void> {
+  const tid = tenantIdOrThrow(tenantId);
+  await inWords(() => apiDeleteStorageObject(id, tid));
+}
+
+const FILE_TRIES = 4;
+const FILE_PAUSE_MS = 2_000;
+const wait = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms); });
+/** What is behind a link: the file, the status of a refusal, or null when nothing answered. */
+const fetchFile = (url: string): Promise<Blob | number | null> => fetch(url).then(async (res) => (res.ok ? await res.blob() : res.status)).catch(() => null);
+
+/**
+ * The file of a receipt, to show or to save. Its link is asked for now and lives for minutes. The storage hands a file out only once it has been
+ * checked for viruses, a few seconds after it arrived, so one that is refused is asked for again before giving up.
+ */
+export async function apiExpenseReceiptFile(receipt: Pick<ApiExpenseReceipt, "id" | "content_type">, tenantId?: string, pause: (ms: number) => Promise<void> = wait): Promise<Blob> {
+  const tid = tenantIdOrThrow(tenantId);
+  const link = await inWords(() => apiDownloadUrl(receipt.id, tid));
+  for (let attempt = 1; ; attempt++) {
+    const got = await fetchFile(link.url);
+    // named by what the API recorded, a photo or a PDF, so a browser never takes it for a page
+    if (got instanceof Blob) return got.slice(0, got.size, receipt.content_type);
+    if (got === 404 || attempt === FILE_TRIES) {
+      throw new Error("This file can't be opened right now. If it was added a moment ago it is still being checked: try again in a few seconds.");
+    }
+    await pause(FILE_PAUSE_MS);
+  }
 }
 
 // ---------------------------------------------------------------- the budget

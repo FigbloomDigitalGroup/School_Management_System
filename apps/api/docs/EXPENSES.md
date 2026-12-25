@@ -4,7 +4,7 @@ What a school has paid out, and what it received besides fees. With the fee paym
 expenditure" report is made of.
 
 Plan approved by the owner on 25 Dec 2026, in five steps. This document describes the API of steps 1 (expenses and other income), 3 (the
-report) and 4 (the budget). The last step is listed at the end.
+report), 4 (the budget) and 5 (receipts); the pages are in `apps/web/src/screens/admin` (`Expenses.tsx`, `IncomeExpenditureReport.tsx`).
 
 ## Owner decisions (25 Dec 2026)
 
@@ -21,8 +21,8 @@ report) and 4 (the budget). The last step is listed at the end.
 
 | Code | Allows |
 |---|---|
-| `resource.expense.read` | the categories, the expenses, the other income, the budget and the periods; the report, together with `resource.finance.read` |
-| `resource.expense.write` | record, correct and cancel entries; add, rename, order, archive and restore categories; set the budget |
+| `resource.expense.read` | the categories, the expenses with their receipts, the other income, the budget and the periods; the report, together with `resource.finance.read` |
+| `resource.expense.write` | record, correct and cancel entries; add and remove receipts; add, rename, order, archive and restore categories; set the budget |
 
 - `school_admin` and `super_admin` hold both through the role catalogue (migration 213).
 - The Fees area implies both however it is held: a direct grant, a school role, or an organisation administrator's delegation of
@@ -30,7 +30,7 @@ report) and 4 (the budget). The last step is listed at the end.
   one without the other.
 - `resource.expense.read` alone is a working read-only access. No screen offers it today.
 
-## Data (migrations `213_expenses_and_other_income.sql` and `214_expense_budget.sql`)
+## Data (migrations `213_expenses_and_other_income.sql`, `214_expense_budget.sql` and `215_expense_receipts.sql`)
 
 - `finance_expense_categories`: `name` (one per school, ignoring case and spacing), `sort_order`, `archived_at`. Every school gets the same
   ready-made list, the schools there are by the migration and each new one by a trigger on `tenants`: Salaries, Food, Transport and fuel,
@@ -42,8 +42,9 @@ report) and 4 (the budget). The last step is listed at the end.
 - `finance_other_income`: `received_on` and `source` instead of the day, the category and the payee; the rest is the same.
 - `finance_expense_budgets` (214): one `amount_minor` for a category in an academic year, who set it first and who changed it last. An amount
   taken away becomes null; the row stays.
+- Receipts (215) have no table of their own: they are the files in `storage_objects` of the type `expense_receipt` whose owner is the expense.
 
-No fee, invoice or payment table is touched. The worker reads none of these tables. Row security is forced on all four, by school.
+No fee, invoice or payment table is touched. The worker reads none of the four tables. Row security is forced on all of them, by school.
 
 ## Rules
 
@@ -53,8 +54,8 @@ No fee, invoice or payment table is touched. The worker reads none of these tabl
 - **The reference and the note** may be left out, for every method.
 - **A correction** may change anything the entry says. The entry then names who made it and when; saving without a change corrects nothing. An
   expense under an archived category can still be corrected, but no expense can be recorded under one or moved into one.
-- **A cancellation** needs a reason of 3 to 300 characters and is final. The entry leaves every total and stays in the list with its reason and
-  who cancelled it.
+- **A cancellation** needs a reason of 3 to 300 characters and is final. The entry leaves every total and stays in the list with its reason, who
+  cancelled it and its receipts.
 - **Renaming a category** renames it on the expenses already under it: it is the same category.
 - **An `Idempotency-Key`** on the two recording endpoints makes a double click, or a retry after a lost answer, record one entry.
 
@@ -88,8 +89,31 @@ Under `/v1/tenants/{tenantId}/finance`:
 | `GET /periods` | the academic years, newest first, with their terms: names and dates |
 | `GET /reports/income-and-expenditure?term_id=` or `?academic_year_id=` or `?from=&to=` | the report |
 
+Receipts are sent, opened and removed through the storage endpoints ("Receipts", below).
+
 `totals` covers everything the filters match, not only the page: `count` and `amount_minor` are the live entries, `voided_count` the cancelled
 ones. `q` looks in who was paid (or where the money came from), the reference and the note; it is literal text, with no wildcards.
+
+## Receipts
+
+A receipt is a photo (JPEG, PNG or WebP) or a PDF of up to 10 MiB kept with an expense, at most five on one (`src/modules/finance/expenseReceipts.ts`).
+Other income has none.
+
+- **Adding one** is the upload of every stored file (`STORAGE-OWNER-TYPES.md`) with the type `expense_receipt` and the expense's id as
+  `owner_resource_id`: `POST /storage/objects`, the bytes to the address it answers, `POST /storage/objects/{objectId}/complete`. Opening one is
+  `POST /storage/objects/{objectId}/download-url`, removing one `DELETE /storage/objects/{objectId}`. The two permissions above decide, as they
+  do for the expense itself.
+- **Every expense in an answer has `receipts`**, in the order they were added: the file's name, type and size, who added it and when. A file that
+  has not arrived whole, and one removed again, is not in it.
+- **The expense comes first.** It is recorded without its receipts and each file is added to it afterwards, so no expense is lost to an upload
+  that fails. Adding or removing a receipt is not a correction.
+- **A cancelled expense keeps its receipts**: they open, and none is added or removed (409). The same answer when there are five already. The
+  expense is asked when an upload starts and again when it finishes, with its row held, so of two files that arrive together at the limit one gets
+  in.
+- **Removing one deletes the file for good.** Its row stays in `storage_objects` with who removed it and when. The audit log gets
+  `storage.object.*` as for every stored file: the id, the type and the size, never the file's name.
+- **A file just added opens after a few seconds** in production: links work once the file has been scanned (`infra/lib/data-stack.ts`) and answer
+  403 before. The page asks again by itself.
 
 ## The income and expenditure report
 
@@ -132,10 +156,9 @@ changed or taken away at any time, it stops no expense, and nothing but the diff
 - `changed_at` and `changed_by_name` say who changed the year's budget last. The audit log gets `finance.expense_budget.changed` with what each
   amount was and became; a request that changes nothing writes nothing.
 
-## Not built yet
+## Not built
 
-- Receipt photos (step 5). The pages of steps 2 to 4 are in `apps/web/src/screens/admin` (`Expenses.tsx`, `IncomeExpenditureReport.tsx`).
 - Not planned for the first release: supplier bills not yet paid, approvals, the phone app, importing old expenses from a spreadsheet,
   provisions, eTIMS, a ledger or a balance sheet.
 - Closing a period. An entry of a past month can be corrected or cancelled at any time, so a report printed again later may differ.
-- The full-school export (`src/modules/reporting/fullSchoolExport.ts`) does not include expenses or other income.
+- The full-school export (`src/modules/reporting/fullSchoolExport.ts`) does not include expenses, their receipts or other income.

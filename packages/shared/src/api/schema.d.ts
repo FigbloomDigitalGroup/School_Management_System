@@ -6929,7 +6929,7 @@ export interface paths {
         put?: never;
         /**
          * Initiate an authorized object upload and obtain a presigned upload URL
-         * @description Authorization, accepted content types and size limits depend on `owner_resource_type` (apps/api/docs/STORAGE-OWNER-TYPES.md). Staff need the owning domain's permission: directory_document, export_artifact, medication_authorization, general and avatar `resource.document.write`; payment_proof `resource.finance.administer`; homework_attachment, learning_material and exam_paper `resource.academics.write`; school_logo `resource.school_profile.write`. Without that permission only two narrow paths exist: a parent may upload a payment_proof whose owner_resource_id is an invoice of one of their own children (live family link), and any member of the school may upload the avatar whose owner_resource_id is their own user id. owner_resource_id is required for payment_proof (an invoice of this school) and avatar (a learner or a member of this school); for the other types it is optional and not used to authorize. Content types: payment_proof JPEG, PNG, WebP or PDF up to 10 MiB; avatar and school_logo JPEG, PNG or WebP up to 5 MiB; every other type PDF, JPEG, PNG, WebP, CSV, plain text, JSON, XLSX or DOCX up to 25 MiB. A caller with no staff write permission and no membership of this school is refused (403) before the body is read.
+         * @description Authorization, accepted content types and size limits depend on `owner_resource_type` (apps/api/docs/STORAGE-OWNER-TYPES.md). Staff need the owning domain's permission: directory_document, export_artifact, medication_authorization, general and avatar `resource.document.write`; payment_proof `resource.finance.administer`; expense_receipt `resource.expense.write`; homework_attachment, learning_material and exam_paper `resource.academics.write`; school_logo `resource.school_profile.write`. Without that permission only two narrow paths exist: a parent may upload a payment_proof whose owner_resource_id is an invoice of one of their own children (live family link), and any member of the school may upload the avatar whose owner_resource_id is their own user id. owner_resource_id is required for payment_proof (an invoice of this school), avatar (a learner or a member of this school) and expense_receipt (an expense of this school); for the other types it is optional and not used to authorize. Content types: payment_proof and expense_receipt JPEG, PNG, WebP or PDF up to 10 MiB; avatar and school_logo JPEG, PNG or WebP up to 5 MiB; every other type PDF, JPEG, PNG, WebP, CSV, plain text, JSON, XLSX or DOCX up to 25 MiB. An expense_receipt is refused (409) when its expense is cancelled or keeps five receipts already. A caller with no staff write permission and no membership of this school is refused (403) before the body is read.
          */
         post: operations["initStorageUpload"];
         delete?: never;
@@ -6949,7 +6949,7 @@ export interface paths {
         put?: never;
         /**
          * Verify and finalize an uploaded object
-         * @description Needs the owner type's staff write permission (see initStorageUpload), or: a parent finishing their own payment_proof upload while the invoice's learner is still their child; a member finishing their own avatar upload. A caller without any staff write permission gets 403 for an object that does not exist or is not theirs.
+         * @description Needs the owner type's staff write permission (see initStorageUpload), or: a parent finishing their own payment_proof upload while the invoice's learner is still their child; a member finishing their own avatar upload. An expense_receipt is refused (409) when its expense was cancelled, or got its fifth receipt, in the meantime. A caller without any staff write permission gets 403 for an object that does not exist or is not theirs.
          */
         post: operations["completeStorageUpload"];
         delete?: never;
@@ -6967,14 +6967,14 @@ export interface paths {
         };
         /**
          * Get storage object metadata
-         * @description Needs the owner type's staff read permission: directory_document, export_artifact, medication_authorization, general and avatar `resource.document.read`; payment_proof `resource.finance.read`; homework_attachment, learning_material and exam_paper `resource.academics.read`; school_logo `resource.school_profile.read`. Without it: a parent may read payment_proof objects of their own children's invoices, a member may read the avatar that names their own user id, and every member of the school may read a school_logo. A caller without any staff read permission gets 403 for an object that does not exist or is not theirs.
+         * @description Needs the owner type's staff read permission: directory_document, export_artifact, medication_authorization, general and avatar `resource.document.read`; payment_proof `resource.finance.read`; expense_receipt `resource.expense.read`; homework_attachment, learning_material and exam_paper `resource.academics.read`; school_logo `resource.school_profile.read`. Without it: a parent may read payment_proof objects of their own children's invoices, a member may read the avatar that names their own user id, and every member of the school may read a school_logo. A caller without any staff read permission gets 403 for an object that does not exist or is not theirs.
          */
         get: operations["getStorageObjectMetadata"];
         put?: never;
         post?: never;
         /**
          * Delete a storage object
-         * @description Needs the owner type's staff write permission (see initStorageUpload), or a member deleting the avatar that names their own user id. A family cannot delete a payment proof. A caller without any staff write permission gets 403 for an object that does not exist or is not theirs.
+         * @description Needs the owner type's staff write permission (see initStorageUpload), or a member deleting the avatar that names their own user id. A family cannot delete a payment proof, and nobody the receipt of a cancelled expense (409). A caller without any staff write permission gets 403 for an object that does not exist or is not theirs.
          */
         delete: operations["deleteStorageObject"];
         options?: never;
@@ -17297,6 +17297,23 @@ export interface components {
             voided_at: string | null;
             voided_by_name: string | null;
             void_reason: string | null;
+            /** @description The photos and PDFs kept with the expense, in the order they were added. They are sent, opened and removed through the storage operations, as files of the owner type `expense_receipt` whose `owner_resource_id` is the expense. */
+            receipts: components["schemas"]["FinanceExpenseReceipt"][];
+        };
+        FinanceExpenseReceipt: {
+            /**
+             * Format: uuid
+             * @description The stored file's id, which the storage operations take.
+             */
+            id: string;
+            file_name: string;
+            /** @enum {string} */
+            content_type: "image/jpeg" | "image/png" | "image/webp" | "application/pdf";
+            byte_size: number;
+            /** Format: date-time */
+            added_at: string;
+            /** @description Who added it: their name on the staff list, else on their account. */
+            added_by_name: string | null;
         };
         FinanceOtherIncome: {
             /** Format: uuid */
@@ -34358,7 +34375,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    owner_resource_type: "directory_document" | "export_artifact" | "medication_authorization" | "general" | "payment_proof" | "homework_attachment" | "homework_hand_in" | "learning_material" | "exam_paper" | "announcement_attachment" | "chat_attachment" | "avatar" | "school_logo";
+                    owner_resource_type: "directory_document" | "export_artifact" | "medication_authorization" | "general" | "payment_proof" | "homework_attachment" | "homework_hand_in" | "learning_material" | "exam_paper" | "announcement_attachment" | "chat_attachment" | "avatar" | "school_logo" | "expense_receipt";
                     owner_resource_id?: string | null;
                     original_filename: string;
                     content_type: string;
@@ -34425,6 +34442,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -34628,6 +34654,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
